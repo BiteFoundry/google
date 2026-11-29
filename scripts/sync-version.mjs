@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Sync the workspace version from Cargo.toml to all npm/*/package.json manifests.
+// Sync the workspace version from Cargo.toml to all npm/*/package.json manifests
+// (including optionalDependencies of root packages).
 //
 // Usage:
 //   node scripts/sync-version.mjs           # update files in place
@@ -37,7 +38,7 @@ function readJson(file) {
 
 function writeJson(file, data) {
   const next = `${JSON.stringify(data, null, 2)}\n`;
-  const current = fs.readFileSync(file, 'utf8');
+  const current = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
   if (current === next) return false;
   fs.writeFileSync(file, next);
   return true;
@@ -50,8 +51,11 @@ function collectManifests() {
 
   const npmDir = path.join(ROOT, 'npm');
   if (fs.existsSync(npmDir)) {
-    for (const entry of fs.readdirSync(npmDir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
+    const entries = fs
+      .readdirSync(npmDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
       const manifest = path.join(npmDir, entry.name, 'package.json');
       if (fs.existsSync(manifest)) files.push(manifest);
     }
@@ -71,11 +75,29 @@ function main() {
     throw new Error('no package.json manifests found under repo root or npm/*');
   }
 
+  const manifestNames = new Set();
+  const manifests = files.map((file) => {
+    const data = readJson(file);
+    if (data.name) manifestNames.add(data.name);
+    return { file, data };
+  });
+
+  // Ensure every optional platform package referenced by a root package has a manifest under npm/.
+  for (const { file, data } of manifests) {
+    if (!data.optionalDependencies) continue;
+    for (const depName of Object.keys(data.optionalDependencies)) {
+      if (!manifestNames.has(depName)) {
+        throw new Error(
+          `${path.relative(ROOT, file)} lists optionalDependency "${depName}" but no matching npm/*/package.json was found`,
+        );
+      }
+    }
+  }
+
   let changed = 0;
   let stale = 0;
 
-  for (const file of files) {
-    const data = readJson(file);
+  for (const { file, data } of manifests) {
     const previous = data.version;
 
     data.version = version;
@@ -90,7 +112,8 @@ function main() {
 
     if (CHECK) {
       const serialized = `${JSON.stringify(data, null, 2)}\n`;
-      if (fs.readFileSync(file, 'utf8') !== serialized) {
+      const current = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+      if (current !== serialized) {
         console.error(`[sync-version] out of date: ${path.relative(ROOT, file)}`);
         changed += 1;
       }
@@ -112,13 +135,13 @@ function main() {
       );
       process.exitCode = 1;
     } else {
-      console.log(`[sync-version] all package versions are ${version}`);
+      console.log(`[sync-version] all ${files.length} package versions are ${version}`);
     }
     return;
   }
 
   if (changed === 0) {
-    console.log(`[sync-version] all package versions already ${version}`);
+    console.log(`[sync-version] all ${files.length} package versions already ${version}`);
   } else {
     console.log(
       `[sync-version] updated ${changed} file(s) to ${version} (${stale} version changes)`,

@@ -1,0 +1,20 @@
+{
+  "name": "@bitefoundry/gdocs-darwin-arm64",
+  "version": "0.1.0",
+  "description": "Prebuilt gdocs binary for macOS arm64",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BiteFoundry/google.git",
+    "directory": "npm/gdocs-darwin-arm64"
+  },
+  "license": "MIT",
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "files": [
+    "bin/"
+  ]
+}

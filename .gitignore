@@ -9,4 +9,5 @@ npm-debug.log*
 
 # local release staging
 /dist-release/
+npm/gdocs-*/bin/
 npm/*/LICENSE

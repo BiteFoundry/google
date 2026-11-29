@@ -1,0 +1,205 @@
+<div align="center">
+
+# `@bitefoundry/gdocs`
+
+**Fast Google Docs terminal client & AI agent toolkit — RTT-style editorial TUI, scriptable CLI, local HTTP JSON API, and stdio MCP server.**
+
+[![npm version](https://img.shields.io/npm/v/%40bitefoundry%2Fgdocs?style=flat-square&color=1A73E8)](https://www.npmjs.com/package/@bitefoundry/gdocs)
+[![platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-24292F?style=flat-square)](https://github.com/BiteFoundry/google/releases/latest)
+[![Rust & Ratatui](https://img.shields.io/badge/built%20with-Rust%20%2B%20Ratatui-DEA584?style=flat-square&logo=rust)](https://github.com/BiteFoundry/google/blob/master/Cargo.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-00875A?style=flat-square)](LICENSE)
+
+[BiteFoundry](https://bitefoundry.dev) · [Latest Release](https://github.com/BiteFoundry/google/releases/latest)
+
+</div>
+
+---
+
+## Highlights
+
+| Pillar | Capabilities |
+| :--- | :--- |
+| **4-Mode Google Auth** | Authenticate via **BYO OAuth 2.0 PKCE** (`--oauth`), **Read-Only Docs/Drive scopes** (`--readonly`), **gcloud Application Default Credentials** (`--adc`), or **Service Account JSON key** (`--service-account`). Tokens are stored in the OS keyring with `0600` encrypted-dir fallback; corporate root CAs are supported via `--ca-cert`. |
+| **RTT-Style Editorial TUI** | Calm 4-step contrast ladder (`bitefoundry-theme`) with **pre-raw-mode OSC 11 terminal brightness auto-detection** (`editorial-auto`, `editorial-light`, `editorial-dark`, and **16 live-preview presets** via `Ctrl+T`), single rounded hairline frame with border-embedded tabs & hints, transparent hairline scrollbars, full mouse support (**drag text selection + OSC 52 / clipboard copy**, **`Alt+M`** mouse capture toggle, 450ms multi-click, draggable pane dividers with double-click reset, scrollbar thumb dragging, inline clickable links), and **Korean 2-beolsik IME** command-key normalization (`ㅂ→q`, `ㅊ→c`). |
+| **UTF-16 Safe Editing Engine** | Reads multi-tab Google Docs as clean Markdown (compact by default at 8,000 chars) and performs surgical section replacement (`--section`), unique plain-text find/replace (`--find`/`--replace`, strictly enforcing `match_count == 1`), and appends using exact UTF-16 code-unit offsets, optimistic `revisionId` locks, and `--dry-run` unified diffs. |
+| **4-in-1 Agent & Local Interface** | Offline **SQLite WAL + FTS5** cache (with 1–2 char Korean/CJK `LIKE` fallback), scriptable `--json` CLI with direct URL shortcut (`gdocs <url-or-id> -j`), hardened **local HTTP JSON API** (`gdocs serve`, default `127.0.0.1:8794`), and **stdio MCP server** (`gdocs mcp`, **10 typed tools** with `--read-only` guard). |
+
+---
+
+## Quick Start
+
+```bash
+# 1. Install the native prebuilt binary (Windows / macOS / Linux — x64 & arm64)
+npm i -g @bitefoundry/gdocs
+
+# 2. Try the full offline editorial TUI & CLI immediately (no Google credentials required)
+gdocs --demo
+gdocs --demo list -j
+
+# 3. Or authenticate with your Google Workspace account
+gdocs login --adc
+gdocs
+```
+
+Or build from source with Cargo:
+
+```bash
+cargo install --git https://github.com/BiteFoundry/google gdocs-cli --locked
+```
+
+---
+
+## Authentication Modes
+
+`gdocs` supports four authentication configurations, with multi-account profile switching via `--account <NAME>`:
+
+```bash
+# 1. BYO OAuth 2.0 PKCE (browser loopback callback)
+gdocs login --oauth --client-id "<OAUTH_CLIENT_ID>" [--client-secret "<SECRET>"]
+
+# 2. Read-only scopes (restricts token grant to Docs & Drive read-only)
+gdocs login --oauth --client-id "<OAUTH_CLIENT_ID>" --readonly
+# or enforce read-only at runtime across CLI, HTTP API, and MCP:
+gdocs --read-only list -j
+
+# 3. gcloud Application Default Credentials (reuses existing gcloud ADC session)
+gdocs login --adc [--adc-path /path/to/application_default_credentials.json]
+
+# 4. Google Cloud Service Account JSON key
+gdocs login --service-account /path/to/service-account.json
+```
+
+Inspect active account and local cache health at any time:
+
+```bash
+gdocs whoami -j
+gdocs doctor -j
+```
+
+---
+
+## CLI Reference
+
+Every command supports `-j` / `--json`, `--account <NAME>`, `--demo`, and `--read-only`.
+
+```bash
+# Direct URL / ID shortcut (reads compact Markdown; add -j for JSON)
+gdocs "https://docs.google.com/document/d/<DOC_ID>/edit?tab=t.0" -j
+
+# Read document or isolate a single tab / heading section
+gdocs get <DOC_URL_OR_ID> [--tab <TAB>] [--section "<HEADING>"] [--full] [--max-chars 8000]
+
+# Inspect H1–H6 heading outline with exact UTF-16 spans
+gdocs sections <DOC_URL_OR_ID> [--tab <TAB>] -j
+
+# List & search documents (local SQLite FTS5 + Korean/CJK, or --remote Drive search)
+gdocs list [--folder <FOLDER_ID>] [--shared-with-me] [--query "<Q>"] [--limit 20] -j
+gdocs search "<QUERY>" [--remote] [--limit 20] -j
+
+# Read and add document comments
+gdocs comments list <DOC_URL_OR_ID> [--unresolved] -j
+gdocs comments add <DOC_URL_OR_ID> "LGTM — ready to ship" [--quote "<ANCHOR_TEXT>"] -j
+
+# Create, append, and surgically edit documents (supports --dry-run & optimistic --prev-revision-id)
+gdocs create "Q4 Architecture RFC" [--parent <FOLDER_ID>] [--markdown "# Overview"] [--file draft.md]
+gdocs append <DOC_URL_OR_ID> --markdown "## Next Steps" [--tab <TAB>] [--dry-run]
+gdocs edit <DOC_URL_OR_ID> --section "Timeline" --file timeline.md [--dry-run]
+gdocs edit <DOC_URL_OR_ID> --find "Draft v1" --replace "Final v1" [--dry-run]
+
+# Local HTTP JSON API, stdio MCP server, and verified GitHub Release self-updater
+gdocs serve [--bind 127.0.0.1] [--port 8794] [--token "$TOKEN"] [--read-only]
+gdocs mcp [--read-only] [--max-output-chars 24000]
+gdocs update [--check] [--force]
+```
+
+---
+
+## MCP Server (`gdocs mcp`)
+
+Add `gdocs` to Claude Desktop, Cursor, Windsurf, or any MCP-compatible host:
+
+```json
+{
+  "mcpServers": {
+    "gdocs": {
+      "command": "gdocs",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Pass `"args": ["mcp", "--read-only"]` to block all write tools with `isError: true`.
+
+### 10 Built-in MCP Tools
+
+| Tool | Kind | Purpose |
+| :--- | :--- | :--- |
+| `get_doc` | Read | Read a Google Doc as Markdown with tabs, sections, and links (compact 8,000-char default, `full: true` for complete text). |
+| `list_doc_sections` | Read | List H1–H6 heading outline with exact UTF-16 start/end offsets for a document tab. |
+| `list_docs` | Read | List recent Google Docs from Drive with optional `folder_id`, `shared_with_me`, `query`, and `limit` filters. |
+| `search_docs` | Read | Search cached docs locally via SQLite FTS5 + Korean/CJK `LIKE` fallback, or remotely via Drive (`remote: true`). |
+| `list_doc_comments` | Read | List comment threads (quotes, authors, replies) with optional `unresolved_only: true`. |
+| `gdocs_status` | Read | Return active account profile, granted scopes, `read_only` state, and local SQLite cache counts. |
+| `create_doc` | Write | Create a new Google Doc with optional `parent_id` folder and initial `markdown` body. |
+| `append_doc_markdown` | Write | Safely append Markdown to a tab with UTF-16 indexing, optional `prev_revision_id` lock, and `dry_run` unified diff. |
+| `replace_doc_section` | Write | Replace the body of a uniquely matched heading section (`match_count == 1`) with optional `dry_run` diff. |
+| `replace_doc_text` | Write | Replace a single exact plain-text occurrence (`match_count == 1` strictly enforced) with optional `dry_run` diff. |
+
+---
+
+## Local HTTP JSON API (`gdocs serve`)
+
+Default bind: **`127.0.0.1:8794`**. Without `--token`, `gdocs serve` generates a random per-session Bearer token on stderr (pass `--allow-keyless` on loopback only; non-loopback binds always require `--token`). DNS rebinding (`Host` check) and foreign browser `Origin` / `Sec-Fetch-Site: cross-site` requests are rejected with `403`.
+
+```bash
+gdocs serve --bind 127.0.0.1 --port 8794 --token "$GDOCS_TOKEN"
+
+curl "http://127.0.0.1:8794/health"
+curl -H "Authorization: Bearer $GDOCS_TOKEN" "http://127.0.0.1:8794/api/v1/docs?limit=10"
+curl -H "Authorization: Bearer $GDOCS_TOKEN" "http://127.0.0.1:8794/api/v1/docs/<DOC_ID>?full=true"
+curl -H "Authorization: Bearer $GDOCS_TOKEN" "http://127.0.0.1:8794/api/v1/docs/<DOC_ID>/sections"
+curl -H "Authorization: Bearer $GDOCS_TOKEN" "http://127.0.0.1:8794/api/v1/docs/<DOC_ID>/comments"
+curl -H "Authorization: Bearer $GDOCS_TOKEN" "http://127.0.0.1:8794/api/v1/search?q=Architecture"
+curl -X POST -H "Authorization: Bearer $GDOCS_TOKEN" -H "Content-Type: application/json" \
+  -d '{"markdown":"## Summary\nReady.","dry_run":true}' \
+  "http://127.0.0.1:8794/api/v1/docs/<DOC_ID>/append"
+```
+
+---
+
+## Editorial TUI Keybindings & Mouse
+
+| Input | Action |
+| :--- | :--- |
+| `j` / `k` · `↑` / `↓` | Scroll active pane or move selection |
+| `Tab` / `Shift+Tab` | Cycle focus (`Docs` → `Outline` → `Reader` → `Comments`) |
+| `[` / `]` | Switch previous / next Google Doc tab |
+| `Enter` | Open selected document or jump to outline heading |
+| `c` | Toggle Comments sidebar |
+| `/` or `Ctrl+F` | Search documents (FTS5 + Korean/CJK) |
+| `Ctrl+K` | Open Command Palette |
+| `Ctrl+T` | Open live Theme Picker (16 presets + OSC 11 `editorial-auto`) |
+| `o` | Open active document in browser |
+| `0` | Reset dragged pane widths |
+| `?` / `q` / `Esc` | Help overlay / Close modal or quit |
+| **Click** | Select doc, outline heading, tab pill, or inline link |
+| **Drag Reader** | Select text & copy via Clipboard + OSC 52 |
+| **Drag Divider** | Resize panes (double-click divider to reset) |
+| `Alt+M` | Toggle mouse capture for native terminal selection |
+
+---
+
+## Cargo Workspace Architecture & Roadmap
+
+This repository is structured as a unidirectional Cargo workspace sharing `google-core` across upcoming Google Workspace terminal tools:
+
+```text
+google-core  <──  gdocs-core  <──  gdocs-tui  <──  gdocs-cli   (@bitefoundry/gdocs  — v0.1.0, live)
+             <──  gsheets-core / gsheets-tui / gsheets-cli      (@bitefoundry/gsheets — planned)
+             <──  gdrive-core  / gdrive-tui  / gdrive-cli       (@bitefoundry/gdrive  — planned)
+```
+
+---
+
+> **Disclaimer:** Unofficial terminal client for Google Docs and Google Drive. Not affiliated with, endorsed by, or sponsored by Google LLC.

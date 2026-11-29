@@ -1,0 +1,23 @@
+{
+  "name": "@bitefoundry/gdocs-linux-x64",
+  "version": "0.1.0",
+  "description": "Prebuilt gdocs binary for Linux x64 (glibc)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BiteFoundry/google.git",
+    "directory": "npm/gdocs-linux-x64"
+  },
+  "license": "MIT",
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "libc": [
+    "glibc"
+  ],
+  "files": [
+    "bin/"
+  ]
+}

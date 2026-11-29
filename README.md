@@ -19,8 +19,8 @@
 
 | Pillar | Capabilities |
 | :--- | :--- |
-| **Zero-Login Shared Links & 4-Mode Auth** | Open any public Google Doc ("Anyone with the link can view") immediately with **`gdocs "<SHARED_URL>"`** (TUI, CLI Markdown/JSON, and MCP — zero login required!), or sign in via **OAuth JSON auto-discovery** (`--oauth-file auto` / `<client_secret.json>`), **BYO OAuth 2.0 PKCE** (`--oauth`), **Read-Only scopes** (`--readonly`), **gcloud ADC** (`--adc`), or **Service Account JSON** (`--service-account`). Tokens live in the OS keyring with `0600` fallback; corporate root CAs are supported via `--ca-cert`. |
-| **RTT-Style Editorial TUI** | Calm 4-step contrast ladder (`bitefoundry-theme`) with **pre-raw-mode OSC 11 terminal brightness auto-detection** (`editorial-auto`, `editorial-light`, `editorial-dark`, and **16 live-preview presets** via `Ctrl+T`), single rounded hairline frame with border-embedded tabs & hints, transparent hairline scrollbars, full mouse support (**drag text selection + OSC 52 / clipboard copy**, **`Alt+M`** mouse capture toggle, 450ms multi-click, draggable pane dividers with double-click reset, scrollbar thumb dragging, inline clickable links), and **Korean 2-beolsik IME** command-key normalization (`ㅂ→q`, `ㅊ→c`). |
+| **Zero-Login Shared Links & 4-Mode Auth** | Open any public Google Doc (`docs.google.com/document/d/...`) **or public Google Drive text/Markdown file** (`drive.google.com/file/d/...`) immediately with **`gdocs "<SHARED_URL>"`** (TUI, CLI Markdown/JSON, and MCP — zero login required, with automatic macOS Hangul NFD→NFC normalization!), or sign in via **OAuth JSON auto-discovery** (`--oauth-file auto` / `<client_secret.json>`), **BYO OAuth 2.0 PKCE** (`--oauth`), **Read-Only scopes** (`--readonly`), **gcloud ADC** (`--adc`), or **Service Account JSON** (`--service-account`). Tokens live in the OS keyring with `0600` fallback; corporate root CAs are supported via `--ca-cert`. |
+| **Google Docs Native Editorial TUI** | Borderless RTT-style layout paired with **Google Docs signature blue DNA** (`#1A73E8` / `#669DF6`), tinted document type chips (`DOC` / `TXT` / `MD`), two-tone reader header, semantic Markdown & plain-text highlighting (auto-outline for `====` banner `.txt` files, `Key: Value` labels, clickable bare URLs), **pre-raw-mode OSC 11 terminal brightness auto-detection** (`editorial-auto`, `editorial-light`, `editorial-dark`, and **16 live-preview presets** via `Ctrl+T`), full desktop mouse parity (**drag text selection + OSC 52 / clipboard copy**, **`Alt+M`** capture toggle, 450ms multi-click, draggable pane dividers, scrollbar thumb dragging, inline clickable links), and **Korean 2-beolsik IME** command-key normalization (`ㅂ→q`, `ㅊ→c`, `ㄱ→r`, `ㅐ→o`). |
 | **UTF-16 Safe Editing Engine** | Reads multi-tab Google Docs as clean Markdown (compact by default at 8,000 chars) and performs surgical section replacement (`--section`), unique plain-text find/replace (`--find`/`--replace`, strictly enforcing `match_count == 1`), and appends using exact UTF-16 code-unit offsets, optimistic `revisionId` locks, and `--dry-run` unified diffs. |
 | **4-in-1 Agent & Local Interface** | Offline **SQLite WAL + FTS5** cache (with 1–2 char Korean/CJK `LIKE` fallback), scriptable `--json` CLI with direct URL shortcut (`gdocs <url-or-id> -j`), hardened **local HTTP JSON API** (`gdocs serve`, default `127.0.0.1:8794`), and **stdio MCP server** (`gdocs mcp`, **10 typed tools** with `--read-only` guard). |
 
@@ -31,10 +31,13 @@
 ```bash
 # 1. Install the native prebuilt binary (Windows / macOS / Linux — x64 & arm64)
 npm i -g @bitefoundry/gdocs
+# or via Homebrew (macOS & Linux):
+brew install bitefoundry/tap/gdocs
 
-# 2. Read any public shared Google Doc immediately — ZERO login required!
+# 2. Read any public Google Doc or Drive .txt/.md file immediately — ZERO login required!
 #    Opens directly in the editorial TUI in a terminal, or prints Markdown when piped / JSON with -j
 gdocs "https://docs.google.com/document/d/<PUBLIC_DOC_ID>/edit"
+gdocs "https://drive.google.com/file/d/<PUBLIC_FILE_ID>/view?usp=drive_link"
 gdocs "https://docs.google.com/document/d/<PUBLIC_DOC_ID>/edit" -j
 
 # 3. Or explore the built-in offline demo workspace
@@ -47,9 +50,10 @@ gdocs login --oauth-file auto          # auto-finds newest client_secret_*.json 
 gdocs
 ```
 
-Or build from source with Cargo:
+Or run the containerized MCP server via GHCR (`linux/amd64` & `linux/arm64`) or build from source with Cargo:
 
 ```bash
+docker run -i --rm ghcr.io/bitefoundry/gdocs:latest mcp --read-only
 cargo install --git https://github.com/BiteFoundry/google gdocs-cli --locked
 ```
 
@@ -194,6 +198,7 @@ curl -X POST -H "Authorization: Bearer $GDOCS_TOKEN" -H "Content-Type: applicati
 | `/` or `Ctrl+F` | Search documents (FTS5 + Korean/CJK) |
 | `Ctrl+K` | Open Command Palette |
 | `Ctrl+T` | Open live Theme Picker (16 presets + OSC 11 `editorial-auto`) |
+| `r` | Refresh document list and active document |
 | `o` | Open active document in browser |
 | `0` | Reset dragged pane widths |
 | `?` / `q` / `Esc` | Help overlay / Close modal or quit |
@@ -209,7 +214,7 @@ curl -X POST -H "Authorization: Bearer $GDOCS_TOKEN" -H "Content-Type: applicati
 This repository is structured as a unidirectional Cargo workspace sharing `google-core` across upcoming Google Workspace terminal tools:
 
 ```text
-google-core  <──  gdocs-core  <──  gdocs-tui  <──  gdocs-cli   (@bitefoundry/gdocs  — v0.1.0, live)
+google-core  <──  gdocs-core  <──  gdocs-tui  <──  gdocs-cli   (@bitefoundry/gdocs  — v0.1.5, live)
              <──  gsheets-core / gsheets-tui / gsheets-cli      (@bitefoundry/gsheets — planned)
              <──  gdrive-core  / gdrive-tui  / gdrive-cli       (@bitefoundry/gdrive  — planned)
 ```

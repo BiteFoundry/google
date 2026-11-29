@@ -22,6 +22,8 @@ const PRIVATE_HTML_ID: &str = "1PrivateSignInWallDoc1234567890a";
 const MISSING_DOC_ID: &str = "1MissingPublicDocId1234567890abc";
 const FALLBACK_H1_ID: &str = "1FallbackHeadingDocId1234567890a";
 const FALLBACK_ID_ONLY: &str = "1FallbackRawDocId1234567890abcde";
+const DRIVE_TEXT_FILE_ID: &str = "12WIa0KTwPPOGr3y8kxsr-mPx3RlEcbRh";
+const DRIVE_BINARY_FILE_ID: &str = "1BinaryPdfDriveFileId1234567890a";
 
 const SAMPLE_MD: &str = r#"# 주간 아키텍처 회의록
 
@@ -112,12 +114,54 @@ async fn mock_export_handler(
                 "Just plain body with no headings.\n".to_string(),
             )
         }
+        DRIVE_TEXT_FILE_ID => (StatusCode::BAD_REQUEST, headers, "Bad Request".to_string()),
         _ => (StatusCode::FORBIDDEN, headers, "Access denied".to_string()),
     }
 }
 
+async fn mock_drive_uc_handler(Query(params): Query<HashMap<String, String>>) -> impl IntoResponse {
+    assert_eq!(
+        params.get("export").map(String::as_str),
+        Some("download"),
+        "expected ?export=download query parameter"
+    );
+    let mut headers = HeaderMap::new();
+    match params.get("id").map(String::as_str).unwrap_or("") {
+        DRIVE_TEXT_FILE_ID => {
+            headers.insert(
+                header::CONTENT_TYPE,
+                "application/octet-stream".parse().unwrap(),
+            );
+            // macOS-style Hangul NFD (`신청서`) + NFC (`입력내용`) in raw UTF-8 Content-Disposition
+            headers.insert(
+                header::CONTENT_DISPOSITION,
+                header::HeaderValue::from_bytes(
+                    "attachment; filename=\"\u{1109}\u{1175}\u{11AB}\u{110E}\u{1165}\u{11BC}\u{1109}\u{1165}_입력내용_HealthPilot.txt\"".as_bytes(),
+                )
+                .unwrap(),
+            );
+            (
+                StatusCode::OK,
+                headers,
+                b"# HealthPilot\n\n\xed\x95\x9c\xea\xb8\x80 \xeb\xb3\xb8\xeb\xac\xb8 \xed\x85\x8c\xec\x8a\xa4\xed\x8a\xb8.\n".to_vec(),
+            )
+        }
+        DRIVE_BINARY_FILE_ID => {
+            headers.insert(header::CONTENT_TYPE, "application/pdf".parse().unwrap());
+            headers.insert(
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"spec.pdf\"".parse().unwrap(),
+            );
+            (StatusCode::OK, headers, b"%PDF-1.7\x00binary".to_vec())
+        }
+        _ => (StatusCode::NOT_FOUND, headers, b"Not Found".to_vec()),
+    }
+}
+
 async fn spawn_public_mock_server() -> String {
-    let app = Router::new().route("/document/d/{id}/export", get(mock_export_handler));
+    let app = Router::new()
+        .route("/document/d/{id}/export", get(mock_export_handler))
+        .route("/uc", get(mock_drive_uc_handler));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -328,4 +372,46 @@ async fn unauthenticated_mcp_reads_public_shared_doc_and_lists_sections() {
         .as_str()
         .unwrap();
     assert!(status_text.contains("\"auth_mode\": \"public\""));
+}
+
+#[tokio::test]
+async fn public_drive_file_url_reads_utf8_text_and_rejects_binary() {
+    let base = spawn_public_mock_server().await;
+    let storage = GoogleStorage::open_in_memory().unwrap();
+    let svc = GdocsService::new_public_with_base(storage, reqwest::Client::new(), &base);
+
+    // 1. Direct `drive.google.com/file/d/<ID>/view?usp=drive_link` with raw UTF-8 Korean filename
+    let file_url =
+        format!("https://drive.google.com/file/d/{DRIVE_TEXT_FILE_ID}/view?usp=drive_link");
+    let detail = svc
+        .get_doc(&file_url, &ParseOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(detail.title, "신청서_입력내용_HealthPilot.txt");
+    assert!(detail.markdown.contains("한글 본문 테스트"));
+    assert_eq!(
+        detail.web_view_link,
+        format!("https://drive.google.com/file/d/{DRIVE_TEXT_FILE_ID}/view")
+    );
+
+    // 2. Raw ID returning HTTP 400 on /document/d/.../export falls back to /uc?export=download
+    let fallback = svc
+        .get_doc(DRIVE_TEXT_FILE_ID, &ParseOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(fallback.title, "신청서_입력내용_HealthPilot.txt");
+
+    // 3. Binary Drive file returns clear InvalidInput error naming the file
+    let bin_url = format!("https://drive.google.com/file/d/{DRIVE_BINARY_FILE_ID}/view");
+    let err = svc
+        .get_doc(&bin_url, &ParseOptions::default())
+        .await
+        .unwrap_err();
+    match err {
+        GoogleError::InvalidInput(msg) => {
+            assert!(msg.contains("spec.pdf"));
+            assert!(msg.contains("binary"));
+        }
+        other => panic!("expected InvalidInput for binary file, got {other:?}"),
+    }
 }

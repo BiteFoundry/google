@@ -1,6 +1,6 @@
 //! Zero-login public Google Docs Markdown export reader (`/document/d/{id}/export?format=md`).
 
-use google_core::{GoogleError, Result};
+use google_core::{GoogleError, GoogleResourceKind, Result};
 use percent_encoding::percent_decode_str;
 use reqwest::header::{CONTENT_DISPOSITION, CONTENT_TYPE, USER_AGENT};
 use url::Url;
@@ -13,14 +13,18 @@ use crate::parser::{
 
 /// Default Google Docs web origin used for zero-login public Markdown exports.
 pub const DEFAULT_DOCS_WEB_BASE_URL: &str = "https://docs.google.com";
+/// Default Google Drive web origin used for zero-login shared text/Markdown file downloads.
+pub const DEFAULT_DRIVE_WEB_BASE_URL: &str = "https://drive.google.com";
 
 const PUBLIC_USER_AGENT: &str = "bitefoundry-gdocs/0.1";
-const PRIVATE_DOC_HINT: &str = "This Google Doc is private. Share it as 'Anyone with the link can view' for zero-login reading, or sign in with `gdocs login --oauth-file <client_secret.json>`.";
+const MAX_PUBLIC_DOWNLOAD_BYTES: usize = 10 * 1024 * 1024;
+const PRIVATE_DOC_HINT: &str = "This Google Doc or Drive file is private. Share it as 'Anyone with the link can view' for zero-login reading, or sign in with `gdocs login --oauth-file <client_secret.json>`.";
 
 #[derive(Debug, Clone)]
 pub(crate) struct FetchedPublicDoc {
     pub(crate) title: String,
     pub(crate) raw_markdown: String,
+    pub(crate) web_view_link: Option<String>,
 }
 
 /// Fetches a publicly shared Google Doc via `/document/d/{doc_id}/export?format=md`
@@ -39,6 +43,38 @@ pub async fn fetch_public_doc(
         &fetched.raw_markdown,
         opts,
     )
+}
+
+pub(crate) async fn fetch_public_resource_raw(
+    client: &reqwest::Client,
+    docs_web_base_url: &str,
+    doc_id: &str,
+    kind: GoogleResourceKind,
+    tab: Option<&str>,
+) -> Result<FetchedPublicDoc> {
+    let drive_base = if docs_web_base_url.trim_end_matches('/') == DEFAULT_DOCS_WEB_BASE_URL {
+        DEFAULT_DRIVE_WEB_BASE_URL
+    } else {
+        docs_web_base_url
+    };
+
+    if kind == GoogleResourceKind::File {
+        match fetch_public_drive_file_raw(client, drive_base, doc_id).await {
+            Ok(doc) => Ok(doc),
+            Err(GoogleError::ApiError { status: 400, .. }) => {
+                fetch_public_doc_raw(client, docs_web_base_url, doc_id, tab).await
+            }
+            Err(err) => Err(err),
+        }
+    } else {
+        match fetch_public_doc_raw(client, docs_web_base_url, doc_id, tab).await {
+            Ok(doc) => Ok(doc),
+            Err(GoogleError::ApiError { status: 400, .. }) => {
+                fetch_public_drive_file_raw(client, drive_base, doc_id).await
+            }
+            Err(err) => Err(err),
+        }
+    }
 }
 
 pub(crate) async fn fetch_public_doc_raw(
@@ -67,12 +103,21 @@ pub(crate) async fn fetch_public_doc_raw(
     let status_u16 = status.as_u16();
     let final_host = resp.url().host_str().unwrap_or("").to_ascii_lowercase();
     let content_type = header_str(resp.headers(), CONTENT_TYPE).to_ascii_lowercase();
-    let disposition = header_str(resp.headers(), CONTENT_DISPOSITION).to_string();
+    let disposition = header_str(resp.headers(), CONTENT_DISPOSITION);
 
     if status_u16 == 404 {
         return Err(GoogleError::NotFound {
             resource: doc_id.to_string(),
             message: "Public Google Doc not found. Check the URL or sharing permissions.".into(),
+        });
+    }
+    if status_u16 == 400 {
+        return Err(GoogleError::ApiError {
+            status: 400,
+            code: Some("NOT_A_NATIVE_DOC".into()),
+            message:
+                "Public Google Docs export returned HTTP 400 (file may be a non-Docs Drive file)."
+                    .into(),
         });
     }
     if status_u16 == 401
@@ -104,15 +149,100 @@ pub(crate) async fn fetch_public_doc_raw(
     Ok(FetchedPublicDoc {
         title,
         raw_markdown,
+        web_view_link: None,
     })
 }
 
-fn header_str(headers: &reqwest::header::HeaderMap, name: reqwest::header::HeaderName) -> &str {
+pub(crate) async fn fetch_public_drive_file_raw(
+    client: &reqwest::Client,
+    drive_web_base_url: &str,
+    file_id: &str,
+) -> Result<FetchedPublicDoc> {
+    let base = drive_web_base_url.trim_end_matches('/');
+    let mut url = Url::parse(&format!("{base}/uc")).map_err(|err| {
+        GoogleError::InvalidInput(format!(
+            "invalid public Drive base URL '{drive_web_base_url}': {err}"
+        ))
+    })?;
+    url.query_pairs_mut()
+        .append_pair("export", "download")
+        .append_pair("id", file_id);
+
+    let resp = client
+        .get(url)
+        .header(USER_AGENT, PUBLIC_USER_AGENT)
+        .send()
+        .await?;
+    let status = resp.status();
+    let status_u16 = status.as_u16();
+    let final_host = resp.url().host_str().unwrap_or("").to_ascii_lowercase();
+    let content_type = header_str(resp.headers(), CONTENT_TYPE).to_ascii_lowercase();
+    let disposition = header_str(resp.headers(), CONTENT_DISPOSITION);
+
+    if status_u16 == 404 {
+        return Err(GoogleError::NotFound {
+            resource: file_id.to_string(),
+            message: "Public Google Drive file not found. Check the URL or sharing permissions."
+                .into(),
+        });
+    }
+    if status_u16 == 401
+        || status_u16 == 403
+        || final_host.contains("accounts.google.com")
+        || content_type.starts_with("text/html")
+    {
+        return Err(GoogleError::AuthRequired {
+            account: "public".into(),
+            hint: PRIVATE_DOC_HINT.into(),
+        });
+    }
+    if !status.is_success() {
+        return Err(GoogleError::ApiError {
+            status: status_u16,
+            code: Some("PUBLIC_DRIVE_DOWNLOAD_ERROR".into()),
+            message: format!("Public Google Drive download failed with HTTP {status_u16}"),
+        });
+    }
+
+    let bytes = resp.bytes().await?;
+    if bytes.len() > MAX_PUBLIC_DOWNLOAD_BYTES {
+        return Err(GoogleError::InvalidInput(format!(
+            "Public Google Drive file exceeds the 10 MiB text preview limit ({} bytes).",
+            bytes.len()
+        )));
+    }
+
+    let title = extract_title_from_content_disposition(&disposition).unwrap_or_default();
+    if bytes.contains(&0) {
+        let label = if title.is_empty() { file_id } else { &title };
+        let ct = if content_type.is_empty() {
+            "binary"
+        } else {
+            &content_type
+        };
+        return Err(GoogleError::InvalidInput(format!(
+            "Public Drive file '{label}' appears to be binary ({ct}) and cannot be displayed as text/Markdown in gdocs."
+        )));
+    }
+    let raw_markdown = String::from_utf8(bytes.to_vec()).map_err(|_| {
+        let label = if title.is_empty() { file_id } else { &title };
+        GoogleError::InvalidInput(format!(
+            "Public Drive file '{label}' is not valid UTF-8 text and cannot be displayed in gdocs."
+        ))
+    })?;
+
+    Ok(FetchedPublicDoc {
+        title,
+        raw_markdown,
+        web_view_link: Some(format!("https://drive.google.com/file/d/{file_id}/view")),
+    })
+}
+
+fn header_str(headers: &reqwest::header::HeaderMap, name: reqwest::header::HeaderName) -> String {
     headers
         .get(name)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .trim()
+        .map(|v| String::from_utf8_lossy(v.as_bytes()).trim().to_string())
+        .unwrap_or_default()
 }
 
 /// Parses exported Google Docs Markdown into a [`DocDetail`] with ATX heading sections,
@@ -220,8 +350,8 @@ fn extract_title_from_content_disposition(header: &str) -> Option<String> {
 }
 
 fn clean_filename_title(raw: &str) -> Option<String> {
-    let t = raw.trim();
-    let lower = t.to_ascii_lowercase();
+    let composed = compose_hangul_nfd(raw.trim());
+    let lower = composed.to_ascii_lowercase();
     let strip_len = if lower.ends_with(".markdown") {
         ".markdown".len()
     } else if lower.ends_with(".md") {
@@ -229,8 +359,40 @@ fn clean_filename_title(raw: &str) -> Option<String> {
     } else {
         0
     };
-    let title = t[..t.len() - strip_len].trim();
+    let title = composed[..composed.len() - strip_len].trim();
     (!title.is_empty()).then(|| title.to_string())
+}
+
+/// Composes macOS-style Hangul NFD Jamo (`U+1100..U+11C2`) into NFC precomposed syllables
+/// (`U+AC00..U+D7A3`) per Unicode §3.12 so Korean filenames render cleanly in Windows/TUI grids.
+fn compose_hangul_nfd(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let cp = chars[i] as u32;
+        if (0x1100..=0x1112).contains(&cp) && i + 1 < chars.len() {
+            let v_cp = chars[i + 1] as u32;
+            if (0x1161..=0x1175).contains(&v_cp) {
+                let mut syl = 0xAC00 + ((cp - 0x1100) * 21 + (v_cp - 0x1161)) * 28;
+                i += 2;
+                if i < chars.len() {
+                    let t_cp = chars[i] as u32;
+                    if (0x11A8..=0x11C2).contains(&t_cp) {
+                        syl += t_cp - 0x11A7;
+                        i += 1;
+                    }
+                }
+                if let Some(ch) = char::from_u32(syl) {
+                    out.push(ch);
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
 }
 
 fn scan_markdown(md: &str) -> (Vec<DocSection>, Vec<String>, Vec<DocLink>) {

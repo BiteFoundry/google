@@ -18,7 +18,7 @@ use crate::models::{
 };
 use crate::parser::{parse_raw_document, parse_raw_tab, ParseOptions};
 use crate::public_export::{
-    fetch_public_doc_raw, parse_exported_markdown, DEFAULT_DOCS_WEB_BASE_URL,
+    fetch_public_resource_raw, parse_exported_markdown, DEFAULT_DOCS_WEB_BASE_URL,
 };
 use crate::sync_cache::{
     cache_doc_detail, cache_doc_summaries, cache_parsed_tab, list_cached_public_docs,
@@ -131,22 +131,33 @@ impl GdocsService {
 
     /// Resolves a Google Docs URL or raw ID into `(doc_id, optional_tab_from_url)`.
     pub fn resolve_target(&self, input: &str) -> Result<(String, Option<String>)> {
+        let (id, tab, _) = self.resolve_target_with_kind(input)?;
+        Ok((id, tab))
+    }
+
+    fn resolve_target_with_kind(
+        &self,
+        input: &str,
+    ) -> Result<(String, Option<String>, GoogleResourceKind)> {
         let trimmed = input.trim();
         if self.is_demo() {
             if let ServiceBackend::Demo { workspace } = &self.backend {
                 if workspace.get_raw_doc(trimmed).is_ok() {
-                    return Ok((trimmed.to_string(), None));
+                    return Ok((trimmed.to_string(), None, GoogleResourceKind::Document));
                 }
             }
         }
         let parsed = parse_google_resource(trimmed)?;
+        if self.is_public() && parsed.kind == GoogleResourceKind::File {
+            return Ok((parsed.id, parsed.tab, parsed.kind));
+        }
         parsed.expect_kind(GoogleResourceKind::Document)?;
-        Ok((parsed.id, parsed.tab))
+        Ok((parsed.id, parsed.tab, parsed.kind))
     }
 
     /// Reads and parses a Google Doc (caching its snapshot & FTS index locally on success).
     pub async fn get_doc(&self, target: &str, opts: &ParseOptions) -> Result<DocDetail> {
-        let (doc_id, url_tab) = self.resolve_target(target)?;
+        let (doc_id, url_tab, kind) = self.resolve_target_with_kind(target)?;
         let mut effective_opts = opts.clone();
         if effective_opts.tab.is_none() {
             effective_opts.tab = url_tab;
@@ -157,30 +168,42 @@ impl GdocsService {
             web_base_url,
         } = &self.backend
         {
-            let fetched =
-                fetch_public_doc_raw(client, web_base_url, &doc_id, effective_opts.tab.as_deref())
-                    .await?;
+            let fetched = fetch_public_resource_raw(
+                client,
+                web_base_url,
+                &doc_id,
+                kind,
+                effective_opts.tab.as_deref(),
+            )
+            .await?;
             let full_opts = ParseOptions {
                 tab: effective_opts.tab.clone(),
                 section: None,
                 full: true,
                 max_chars: effective_opts.max_chars,
             };
-            let full_detail = parse_exported_markdown(
+            let mut full_detail = parse_exported_markdown(
                 &doc_id,
                 effective_opts.tab.as_deref(),
                 &fetched.title,
                 &fetched.raw_markdown,
                 &full_opts,
             )?;
+            if let Some(link) = &fetched.web_view_link {
+                full_detail.web_view_link = link.clone();
+            }
             self.cache_doc_detail(&full_detail)?;
-            return parse_exported_markdown(
+            let mut detail = parse_exported_markdown(
                 &doc_id,
                 effective_opts.tab.as_deref(),
                 &fetched.title,
                 &fetched.raw_markdown,
                 &effective_opts,
-            );
+            )?;
+            if let Some(link) = fetched.web_view_link {
+                detail.web_view_link = link;
+            }
+            return Ok(detail);
         }
 
         let raw = self.fetch_raw_document(&doc_id).await?;

@@ -1066,7 +1066,7 @@ dependencies = [
 
 [[package]]
 name = "gdocs-cli"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "bitefoundry-runtime",
@@ -1084,7 +1084,7 @@ dependencies = [
 
 [[package]]
 name = "gdocs-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "axum",
  "bitefoundry-runtime",
@@ -1102,7 +1102,7 @@ dependencies = [
 
 [[package]]
 name = "gdocs-tui"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1166,7 +1166,7 @@ dependencies = [
 
 [[package]]
 name = "google-core"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "axum",
  "base64 0.22.1",

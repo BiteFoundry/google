@@ -5,11 +5,11 @@ mod mouse;
 
 pub use mouse::handle_mouse_event;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Position;
 
 use crate::hitmap::{ButtonId, ScrollId};
-use crate::ime::normalize_ime_key;
+use crate::ime::{is_actionable_key, normalize_ime_key, printable_text_char};
 use crate::state::{FocusPane, OverlayState, PaletteCommand, TuiState};
 
 /// Outcome returned by keyboard/mouse handlers instructing the event loop on side effects.
@@ -27,7 +27,7 @@ pub struct ActionOutcome {
 pub fn handle_key_event(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcome {
     // On Windows (crossterm), every physical keystroke emits both `Press` and `Release`.
     // Ignore `Release` so arrow keys, toggles (`c`, `Alt+M`), and typing never double-fire.
-    if raw_key.kind == KeyEventKind::Release {
+    if !is_actionable_key(raw_key) {
         return ActionOutcome::default();
     }
 
@@ -254,12 +254,13 @@ fn handle_overlay_key(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcome 
                             preview_theme = Some(entry.id.clone());
                         }
                     }
-                    KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                        if let Some(entry) = picker.push_filter_char(c) {
-                            preview_theme = Some(entry.id.clone());
+                    _ => {
+                        if let Some(c) = printable_text_char(key) {
+                            if let Some(entry) = picker.push_filter_char(c) {
+                                preview_theme = Some(entry.id.clone());
+                            }
                         }
                     }
-                    _ => {}
                 }
             } else {
                 match key.code {
@@ -318,11 +319,12 @@ fn handle_overlay_key(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcome 
                 query.pop();
                 search_refresh = Some(query.clone());
             }
-            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                query.push(c);
-                search_refresh = Some(query.clone());
+            _ => {
+                if let Some(c) = printable_text_char(key) {
+                    query.push(c);
+                    search_refresh = Some(query.clone());
+                }
             }
-            _ => {}
         },
         OverlayState::CommandPalette { query, selected } => {
             let cmds = TuiState::filtered_commands(query);
@@ -344,11 +346,12 @@ fn handle_overlay_key(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcome 
                     query.pop();
                     *selected = 0;
                 }
-                KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    query.push(c);
-                    *selected = 0;
+                _ => {
+                    if let Some(c) = printable_text_char(key) {
+                        query.push(c);
+                        *selected = 0;
+                    }
                 }
-                _ => {}
             }
         }
         OverlayState::Help { scroll } => match key.code {

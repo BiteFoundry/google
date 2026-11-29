@@ -3,16 +3,16 @@
 
 use std::time::{Duration, Instant};
 
-use crossterm::event::{
-    KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, MouseButton, MouseEvent,
-    MouseEventKind,
-};
 use gdocs_tui::{
     handle_key_event, handle_mouse_event, render, DividerId, FocusPane, HitTarget, OverlayState,
     TuiState,
 };
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, MouseButton, MouseEvent,
+    MouseEventKind,
+};
 use ratatui::Terminal;
 use unicode_width::UnicodeWidthStr;
 
@@ -305,7 +305,7 @@ fn pane_divider_drag_clamps_and_double_click_resets() {
 
     let div_rect = state
         .hitmap
-        .find_rect(|t| t == HitTarget::PaneDivider(DividerId::Left))
+        .find_rect(|t| *t == HitTarget::PaneDivider(DividerId::Left))
         .expect("left divider hit rect");
     let div_x = div_rect.x + 1;
     let div_y = div_rect.y + 4;
@@ -349,7 +349,7 @@ fn pane_divider_drag_clamps_and_double_click_resets() {
     let _ = draw_to_buffer(&mut state, 120, 36);
     let new_div = state
         .hitmap
-        .find_rect(|t| t == HitTarget::PaneDivider(DividerId::Left))
+        .find_rect(|t| *t == HitTarget::PaneDivider(DividerId::Left))
         .expect("new left divider rect");
     let t1 = t0 + Duration::from_secs(2);
     handle_mouse_event(
@@ -503,7 +503,7 @@ fn reader_header_tabs_refresh_open_and_zero_double_bar_collisions() {
     // Clickable TabPill(1) inside Reader header switches to tab 1 (회의록 (KR))
     let tab1_rect = state
         .hitmap
-        .find_rect(|t| t == HitTarget::TabPill(1))
+        .find_rect(|t| *t == HitTarget::TabPill(1))
         .expect("tab pill 1 hit target");
     let t0 = Instant::now();
     handle_mouse_event(
@@ -569,4 +569,31 @@ fn windows_key_release_events_do_not_double_step() {
         other => panic!("expected ThemePicker, got {other:?}"),
     };
     assert_eq!(after_idx, start_idx - 1);
+}
+
+#[test]
+fn windows_altgr_symbols_work_in_search_and_command_palette() {
+    let mut state = TuiState::new_demo("editorial-light", None);
+    let _ = draw_to_buffer(&mut state, 120, 36);
+
+    // Open Search modal and type AltGr `@` and `€` (CONTROL | ALT + non-alphanumeric symbol).
+    handle_key_event(&mut state, key(KeyCode::Char('/'), KeyModifiers::NONE));
+    let altgr = KeyModifiers::CONTROL | KeyModifiers::ALT;
+    handle_key_event(&mut state, key(KeyCode::Char('@'), altgr));
+    handle_key_event(&mut state, key(KeyCode::Char('€'), altgr));
+    // Ctrl+Alt+A is a shortcut, not AltGr symbol -> ignored.
+    handle_key_event(&mut state, key(KeyCode::Char('a'), altgr));
+    match &state.overlay {
+        OverlayState::Search { query, .. } => assert_eq!(query, "@€"),
+        other => panic!("expected Search overlay, got {other:?}"),
+    }
+
+    // Esc closes Search; Ctrl+K opens Command Palette and accepts AltGr `\` too.
+    handle_key_event(&mut state, key(KeyCode::Esc, KeyModifiers::NONE));
+    handle_key_event(&mut state, key(KeyCode::Char('k'), KeyModifiers::CONTROL));
+    handle_key_event(&mut state, key(KeyCode::Char('\\'), altgr));
+    match &state.overlay {
+        OverlayState::CommandPalette { query, .. } => assert_eq!(query, "\\"),
+        other => panic!("expected CommandPalette overlay, got {other:?}"),
+    }
 }

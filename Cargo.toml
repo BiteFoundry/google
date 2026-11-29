@@ -13,18 +13,18 @@ anyhow = "1"
 arboard = "3"
 axum = "0.8"
 base64 = "0.22"
-bitefoundry-runtime = { git = "https://github.com/BiteFoundry/bitefoundry-runtime", rev = "94c98e0de1d18e0829a0caa1493fad2f65a425a4" }
-bitefoundry-theme = { git = "https://github.com/BiteFoundry/bitefoundry-theme", rev = "8679713195365f45edbc564569cf1afcfd544905" }
-bitefoundry-tui-mouse = { git = "https://github.com/BiteFoundry/bitefoundry-tui-mouse", rev = "3e3f6f013028dfebc5976e28022dc35e521cd0e4" }
+bitefoundry-runtime = { git = "https://github.com/BiteFoundry/bitefoundry-runtime", rev = "531d6d95ab0e912585a53573cd56f2fa508e873d" }
+bitefoundry-theme = { git = "https://github.com/BiteFoundry/bitefoundry-theme", rev = "6f5fdf49425cf64dcb73d7933ab1427428c6c827" }
+bitefoundry-tui-chrome = { git = "https://github.com/BiteFoundry/bitefoundry-tui-chrome", rev = "6ffc34adc7d486f2399b80ddb300399099d04b74" }
+bitefoundry-tui-mouse = { git = "https://github.com/BiteFoundry/bitefoundry-tui-mouse", rev = "a33e362d5a7493818e39432fa5b0aabe18b3ffd1" }
 clap = { version = "4", features = ["derive"] }
-crossterm = "0.28"
 dirs = "6"
 insta = "1.49"
 keyring = "3"
 open = "5"
 percent-encoding = "2"
 rand = "0.8"
-ratatui = "0.29"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "rustls-tls-native-roots", "http2", "gzip"] }
 ring = "0.17"
 rusqlite = { version = "0.43", features = ["bundled"] }

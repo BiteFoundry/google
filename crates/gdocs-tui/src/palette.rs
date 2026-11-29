@@ -1,13 +1,15 @@
-//! Editorial palette wrapping `bitefoundry-theme v0.3.0` (`SemanticStyles` + OSC 11).
+//! Editorial palette wrapping `bitefoundry-theme v0.4` (`BrandAccent` + `SemanticStyles` + OSC 11).
 //!
 //! Provides a calm 4-step neutral contrast ladder (`primary_bold`, `primary`, `body`, `muted`,
 //! `rule`) with ZERO `Modifier::DIM` and zero heavy background fills on `editorial-*` themes,
 //! while remaining 100% compatible with all 16 built-in `bitefoundry-theme` presets.
 
 use bitefoundry_theme::{
-    builtin_theme, discover_themes, editorial_dark, editorial_light, normalize_theme_id,
-    resolve_auto_theme_id, SemanticStyles, TerminalBrightness, ThemeCatalog, ThemeTokens,
+    builtin_theme, detect_terminal_tier, discover_themes, editorial_dark, editorial_light,
+    normalize_theme_id, resolve_auto_theme_id, BrandAccent, SemanticStyles, TerminalBrightness,
+    TerminalColorTier, ThemeCatalog, ThemeTokens,
 };
+use bitefoundry_tui_chrome::FrameStyles;
 use ratatui::style::{Color, Modifier, Style};
 
 /// Default automatic editorial theme identifier.
@@ -16,6 +18,28 @@ pub const THEME_EDITORIAL_AUTO: &str = "editorial-auto";
 pub const THEME_EDITORIAL_LIGHT: &str = "editorial-light";
 /// Dark editorial theme identifier.
 pub const THEME_EDITORIAL_DARK: &str = "editorial-dark";
+
+/// Native Google Docs brand DNA overlay (Google Docs Blue, Workspace Teal, Editorial Indigo).
+pub const GDOCS_BRAND: BrandAccent = BrandAccent {
+    primary_light: Color::Rgb(26, 115, 232), // Google Docs Blue #1A73E8
+    primary_dark: Color::Rgb(102, 157, 246), // Google Docs Blue Dark #669DF6
+    secondary_light: Color::Rgb(0, 123, 131), // Google Workspace Teal #007B83
+    secondary_dark: Color::Rgb(79, 209, 197), // Luminous Teal #4FD1C5
+    tertiary_light: Color::Rgb(94, 53, 177), // Editorial Indigo #5E35B1
+    tertiary_dark: Color::Rgb(179, 157, 219), // Soft Periwinkle #B39DDB
+    pill_fg_light: Color::Rgb(23, 78, 166),
+    pill_bg_light: Color::Rgb(232, 240, 254),
+    pill_fg_dark: Color::Rgb(138, 180, 248),
+    pill_bg_dark: Color::Rgb(30, 50, 82),
+    pill_hover_fg_light: Color::Rgb(255, 255, 255),
+    pill_hover_bg_light: Color::Rgb(26, 115, 232),
+    pill_hover_fg_dark: Color::Rgb(13, 17, 23),
+    pill_hover_bg_dark: Color::Rgb(102, 157, 246),
+    selected_fg_light: Color::Rgb(23, 78, 166),
+    selected_bg_light: Color::Rgb(232, 240, 254),
+    selected_fg_dark: Color::Rgb(210, 227, 252),
+    selected_bg_dark: Color::Rgb(29, 45, 68),
+};
 
 /// Resolves `"editorial-auto"` into `"editorial-light"` or `"editorial-dark"`.
 ///
@@ -35,7 +59,7 @@ pub fn resolve_editorial_auto_id(
     }
 }
 
-/// Editorial role palette backed by [`SemanticStyles`] (`bitefoundry-theme v0.3.0`).
+/// Editorial role palette backed by [`SemanticStyles`] (`bitefoundry-theme v0.4`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditorialPalette {
     /// Canonical resolved theme ID (e.g. `"editorial-light"`, `"tokyo-night"`).
@@ -45,12 +69,25 @@ pub struct EditorialPalette {
 }
 
 impl EditorialPalette {
-    /// Builds a palette directly from resolved [`ThemeTokens`] and its canonical ID.
+    /// Builds a palette directly from resolved [`ThemeTokens`] and its canonical ID,
+    /// applying [`GDOCS_BRAND`] deterministically at TrueColor precision.
     #[must_use]
     pub fn from_tokens(resolved_id: impl Into<String>, tokens: ThemeTokens) -> Self {
+        Self::from_tokens_for_tier(resolved_id, tokens, TerminalColorTier::TrueColor)
+    }
+
+    /// Builds a palette from resolved [`ThemeTokens`], applying [`GDOCS_BRAND`] and
+    /// quantizing to the target [`TerminalColorTier`].
+    #[must_use]
+    pub fn from_tokens_for_tier(
+        resolved_id: impl Into<String>,
+        tokens: ThemeTokens,
+        tier: TerminalColorTier,
+    ) -> Self {
+        let styles = SemanticStyles::with_brand_accent(tokens, GDOCS_BRAND).adapt_to_tier(tier);
         Self {
             resolved_id: resolved_id.into(),
-            styles: SemanticStyles::new(tokens),
+            styles,
         }
     }
 
@@ -63,6 +100,11 @@ impl EditorialPalette {
         demo_or_test: bool,
         probed_brightness: Option<TerminalBrightness>,
     ) -> Self {
+        let tier = if demo_or_test {
+            TerminalColorTier::TrueColor
+        } else {
+            detect_terminal_tier()
+        };
         let norm = normalize_theme_id(requested);
         if norm.is_empty() || norm == THEME_EDITORIAL_AUTO || norm == "auto" {
             let chosen = resolve_editorial_auto_id(probed_brightness, demo_or_test);
@@ -77,14 +119,14 @@ impl EditorialPalette {
                         editorial_dark()
                     }
                 });
-            return Self::from_tokens(chosen, tokens);
+            return Self::from_tokens_for_tier(chosen, tokens, tier);
         }
 
         if let Some(entry) = catalog.get(&norm) {
-            return Self::from_tokens(entry.id.clone(), entry.tokens.clone());
+            return Self::from_tokens_for_tier(entry.id.clone(), entry.tokens.clone(), tier);
         }
         if let Some(tokens) = builtin_theme(&norm) {
-            return Self::from_tokens(norm, tokens);
+            return Self::from_tokens_for_tier(norm, tokens, tier);
         }
 
         let fallback = if demo_or_test {
@@ -92,7 +134,7 @@ impl EditorialPalette {
         } else {
             (THEME_EDITORIAL_DARK, editorial_dark())
         };
-        Self::from_tokens(fallback.0, fallback.1)
+        Self::from_tokens_for_tier(fallback.0, fallback.1, tier)
     }
 
     /// Returns the built-in 16-theme catalog (`discover_themes(&[])`).
@@ -105,6 +147,12 @@ impl EditorialPalette {
     #[must_use]
     pub fn tokens(&self) -> &ThemeTokens {
         self.styles.tokens()
+    }
+
+    /// Derives [`FrameStyles`] for [`bitefoundry_tui_chrome`] frames, headers, and dividers.
+    #[must_use]
+    pub fn frame_styles(&self) -> FrameStyles {
+        FrameStyles::from_semantic(&self.styles)
     }
 
     /// Returns `true` when this palette uses a transparent editorial canvas (`bg_canvas == Reset`).
@@ -126,56 +174,7 @@ impl EditorialPalette {
     /// Returns `true` when this palette targets a light terminal surface.
     #[must_use]
     pub fn is_light(&self) -> bool {
-        if self.resolved_id.contains("light")
-            || matches!(
-                self.resolved_id.as_str(),
-                "solarized-light" | "catppuccin-latte" | "github-light" | "rose-pine-dawn"
-            )
-        {
-            return true;
-        }
-        match self.tokens().fg_primary {
-            Color::Rgb(r, g, b) => {
-                (u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114) < 128_000
-            }
-            _ => false,
-        }
-    }
-
-    fn docs_blue_fg(&self) -> Color {
-        let t = self.tokens();
-        if !self.is_editorial_preset() {
-            return t.accent;
-        }
-        if self.is_light() {
-            Color::Rgb(26, 115, 232) // Google Docs Blue #1A73E8
-        } else {
-            Color::Rgb(102, 157, 246) // Google Docs Blue Dark #669DF6
-        }
-    }
-
-    fn docs_sub_fg(&self) -> Color {
-        let t = self.tokens();
-        if !self.is_editorial_preset() {
-            return t.info;
-        }
-        if self.is_light() {
-            Color::Rgb(0, 123, 131) // Google Workspace Teal #007B83
-        } else {
-            Color::Rgb(79, 209, 197) // Luminous Teal #4FD1C5
-        }
-    }
-
-    fn docs_warm_fg(&self) -> Color {
-        let t = self.tokens();
-        if !self.is_editorial_preset() {
-            return t.accent_soft;
-        }
-        if self.is_light() {
-            Color::Rgb(94, 53, 177) // Editorial Indigo #5E35B1
-        } else {
-            Color::Rgb(179, 157, 219) // Soft Periwinkle #B39DDB
-        }
+        self.tokens().is_light()
     }
 
     /// Base canvas style (transparent on `editorial-*` and `default`; tinted on filled themes).
@@ -195,36 +194,19 @@ impl EditorialPalette {
     /// Step 1: Highest emphasis bold text (titles, H1/H2 headings, active labels).
     #[must_use]
     pub fn primary_bold(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color {
-            Style::default().add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-                .fg(t.fg_primary)
-                .add_modifier(Modifier::BOLD)
-        }
+        self.styles.primary_style().add_modifier(Modifier::BOLD)
     }
 
     /// Step 2: Primary foreground text (list labels, active items, strong text).
     #[must_use]
     pub fn primary(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color {
-            Style::default()
-        } else {
-            Style::default().fg(t.fg_primary)
-        }
+        self.styles.primary_style()
     }
 
     /// Step 3: Comfortable editorial body copy (zero `Modifier::DIM`).
     #[must_use]
     pub fn body(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color {
-            Style::default()
-        } else {
-            Style::default().fg(t.fg_secondary)
-        }
+        self.styles.secondary_style()
     }
 
     /// Step 4: Calm secondary/metadata copy (explicitly avoids `Modifier::DIM`).
@@ -241,289 +223,109 @@ impl EditorialPalette {
     /// Hairline frame and pane divider style (explicitly avoids `Modifier::DIM`).
     #[must_use]
     pub fn rule(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color {
-            Style::default()
-        } else {
-            Style::default().fg(t.divider)
-        }
+        self.styles.rule_style(false)
     }
 
     /// Focused frame/divider highlight style (Google Docs Blue on editorial presets).
     #[must_use]
     pub fn rule_focused(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color {
-            Style::default().add_modifier(Modifier::BOLD)
-        } else if self.is_editorial_preset() {
-            Style::default().fg(self.docs_blue_fg())
-        } else {
-            Style::default().fg(t.border_focus)
-        }
+        self.styles.rule_style(true)
     }
 
     /// Single-row selection style (soft Google Docs blue tint on editorial presets).
     #[must_use]
     pub fn selected(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color || t.ansi16_only {
-            Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
-        } else if self.is_editorial_preset() {
-            if self.is_light() {
-                Style::default()
-                    .fg(Color::Rgb(23, 78, 166))
-                    .bg(Color::Rgb(232, 240, 254))
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default()
-                    .fg(Color::Rgb(210, 227, 252))
-                    .bg(Color::Rgb(29, 45, 68))
-                    .add_modifier(Modifier::BOLD)
-            }
-        } else {
-            let mut style = Style::default()
-                .bg(t.bg_selected)
-                .add_modifier(Modifier::BOLD);
-            if t.selection_fg != Color::Reset {
-                style = style.fg(t.selection_fg);
-            } else if t.fg_primary != Color::Reset {
-                style = style.fg(t.fg_primary);
-            }
-            style
-        }
+        self.styles.editorial_selected_style()
     }
 
     /// Subtle pointer hover style for clickable rows and controls.
     #[must_use]
     pub fn hover(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color || t.ansi16_only {
-            Style::default().add_modifier(Modifier::UNDERLINED)
-        } else if self.is_editorial_preset() {
-            Style::default()
-                .fg(self.docs_blue_fg())
-                .add_modifier(Modifier::UNDERLINED)
-        } else if t.bg_elevated != Color::Reset && t.bg_elevated != t.bg_canvas {
-            Style::default().fg(t.fg_primary).bg(t.bg_elevated)
-        } else {
-            Style::default()
-                .fg(t.fg_primary)
-                .add_modifier(Modifier::UNDERLINED)
-        }
+        self.frame_styles().hover
     }
 
     /// Primary Google Docs brand accent (bold blue on editorial presets, theme accent otherwise).
     #[must_use]
     pub fn accent(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color {
-            Style::default().add_modifier(Modifier::BOLD)
-        } else if self.is_editorial_preset() {
-            Style::default()
-                .fg(self.docs_blue_fg())
-                .add_modifier(Modifier::BOLD)
-        } else {
-            self.styles.accent_bold_style()
-        }
+        self.styles.accent_bold_style()
     }
 
     /// Secondary harmonic accent (Google Workspace Teal — used for H2 headings and key-value keys).
     #[must_use]
     pub fn sub_accent(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color {
-            Style::default().add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-                .fg(self.docs_sub_fg())
-                .add_modifier(Modifier::BOLD)
-        }
+        self.styles.sub_accent_style().add_modifier(Modifier::BOLD)
     }
 
-    /// Tertiary warm accent (Editorial Indigo — used for H3 headings, numbered lead-ins, and tags).
+    /// Tertiary warm accent (used for H3 headings and numbered lead-ins).
     #[must_use]
     pub fn warm_accent(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color {
-            Style::default().add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-                .fg(self.docs_warm_fg())
-                .add_modifier(Modifier::BOLD)
-        }
+        self.styles.warm_accent_style().add_modifier(Modifier::BOLD)
     }
 
     /// Google Docs signature hairline rule (H1 underline, sticky header left accent bar).
     #[must_use]
     pub fn brand_rule(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color {
-            Style::default().add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(self.docs_blue_fg())
-        }
+        self.styles.brand_rule_style()
     }
 
     /// Active vertical indicator bar `┃` (Google Docs left-rail accent).
     #[must_use]
     pub fn active_bar(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color {
-            Style::default().add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-                .fg(self.docs_blue_fg())
-                .add_modifier(Modifier::BOLD)
-        }
+        self.styles.active_bar_style()
     }
 
     /// Soft Google Docs Blue pill (`[DOC]`, active tab, `[↗ Open]` CTA, signed-in account pill).
     #[must_use]
     pub fn brand_pill(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color || t.ansi16_only {
-            Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
-        } else if self.is_light() {
-            Style::default()
-                .fg(Color::Rgb(23, 78, 166))
-                .bg(Color::Rgb(232, 240, 254))
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-                .fg(Color::Rgb(138, 180, 248))
-                .bg(Color::Rgb(30, 50, 82))
-                .add_modifier(Modifier::BOLD)
-        }
+        self.styles.brand_pill_style(false)
     }
 
     /// High-contrast Google Docs Blue CTA button hover state.
     #[must_use]
     pub fn brand_pill_hover(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color || t.ansi16_only {
-            Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
-        } else if self.is_light() {
-            Style::default()
-                .fg(Color::Rgb(255, 255, 255))
-                .bg(Color::Rgb(26, 115, 232))
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-                .fg(Color::Rgb(13, 17, 23))
-                .bg(Color::Rgb(102, 157, 246))
-                .add_modifier(Modifier::BOLD)
-        }
+        self.styles.brand_pill_style(true)
     }
 
     /// Soft Emerald pill (`Public` zero-login badge, `[TXT]` chip).
     #[must_use]
     pub fn ok_pill(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color || t.ansi16_only {
-            Style::default().add_modifier(Modifier::BOLD)
-        } else if self.is_light() {
-            Style::default()
-                .fg(Color::Rgb(19, 115, 51))
-                .bg(Color::Rgb(230, 244, 234))
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-                .fg(Color::Rgb(129, 201, 149))
-                .bg(Color::Rgb(22, 51, 38))
-                .add_modifier(Modifier::BOLD)
-        }
+        self.styles.ok_pill_style()
     }
 
     /// Soft Amber pill (`Demo` mode badge, attention pills).
     #[must_use]
     pub fn warn_pill(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color || t.ansi16_only {
-            Style::default().add_modifier(Modifier::BOLD)
-        } else if self.is_light() {
-            Style::default()
-                .fg(Color::Rgb(176, 96, 0))
-                .bg(Color::Rgb(254, 247, 224))
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-                .fg(Color::Rgb(253, 214, 99))
-                .bg(Color::Rgb(58, 44, 18))
-                .add_modifier(Modifier::BOLD)
-        }
+        self.styles.warn_pill_style()
     }
 
     /// Soft Indigo pill (`[MD]` chip).
     #[must_use]
     pub fn indigo_pill(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color || t.ansi16_only {
-            Style::default().add_modifier(Modifier::BOLD)
-        } else if self.is_light() {
-            Style::default()
-                .fg(Color::Rgb(94, 53, 177))
-                .bg(Color::Rgb(237, 231, 246))
-                .add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-                .fg(Color::Rgb(206, 147, 216))
-                .bg(Color::Rgb(42, 32, 66))
-                .add_modifier(Modifier::BOLD)
-        }
+        self.styles.indigo_pill_style()
     }
 
     /// Highlighted shortcut keycap (`r`, `c`, `^T`, `/`, `q`) inside top/bottom bars.
     #[must_use]
     pub fn keycap(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color {
-            Style::default().add_modifier(Modifier::BOLD)
-        } else {
-            Style::default()
-                .fg(self.docs_blue_fg())
-                .add_modifier(Modifier::BOLD)
-        }
+        self.styles.keycap_style()
     }
 
     /// Warm Google Gold star indicator (`★`).
     #[must_use]
     pub fn star(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color {
-            Style::default().add_modifier(Modifier::BOLD)
-        } else if self.is_light() {
-            Style::default().fg(Color::Rgb(227, 116, 0))
-        } else {
-            Style::default().fg(Color::Rgb(253, 214, 99))
-        }
+        self.styles.star_style()
     }
 
     /// Inline hyperlink style (Google Docs Blue + underline on editorial presets).
     #[must_use]
     pub fn link(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color {
-            Style::default().add_modifier(Modifier::UNDERLINED)
-        } else if self.is_editorial_preset() {
-            Style::default()
-                .fg(self.docs_blue_fg())
-                .add_modifier(Modifier::UNDERLINED)
-        } else {
-            self.styles.link_style(true)
-        }
+        self.styles.link_style(true)
     }
 
     /// Left bar `▎` for blockquotes and comment quoted excerpts.
     #[must_use]
     pub fn quote_bar(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color {
-            Style::default().add_modifier(Modifier::BOLD)
-        } else if self.is_editorial_preset() {
-            Style::default().fg(self.docs_blue_fg())
-        } else {
-            Style::default().fg(t.accent_soft)
-        }
+        self.styles.brand_rule_style()
     }
 
     /// Soft code block / inline code style.
@@ -544,34 +346,19 @@ impl EditorialPalette {
     /// Positive status badge (resolved comments, completed checklist items).
     #[must_use]
     pub fn badge_ok(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color {
-            Style::default().add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(t.success)
-        }
+        self.styles.success_style()
     }
 
     /// Attention status badge (unresolved comments, read-only / demo notices).
     #[must_use]
     pub fn badge_warn(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color {
-            Style::default().add_modifier(Modifier::BOLD | Modifier::ITALIC)
-        } else {
-            Style::default().fg(t.warning)
-        }
+        self.styles.warning_style()
     }
 
     /// Error status badge.
     #[must_use]
     pub fn badge_err(&self) -> Style {
-        let t = self.tokens();
-        if t.no_color {
-            Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
-        } else {
-            Style::default().fg(t.error)
-        }
+        self.styles.error_style()
     }
 
     /// Floating modal surface style (elevated surface or clean canvas).
@@ -621,6 +408,10 @@ mod tests {
             assert!(!pal.muted().add_modifier.contains(Modifier::DIM));
             assert!(!pal.rule().add_modifier.contains(Modifier::DIM));
             assert!(!pal.body().add_modifier.contains(Modifier::DIM));
+            assert_eq!(
+                pal.tokens().accent,
+                GDOCS_BRAND.primary(name == "editorial-light")
+            );
         }
 
         let tokyo = EditorialPalette::resolve("tokyo-night", &catalog, true, None);

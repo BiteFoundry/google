@@ -8,7 +8,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
-use crate::chrome::{clear_box_area, truncate_width};
+use crate::chrome::{centered_modal_rect, clear_box_area, truncate_width};
 use crate::hitmap::{ButtonId, HitTarget};
 use crate::state::{OverlayState, TuiState};
 
@@ -142,14 +142,6 @@ pub fn render_overlay(frame: &mut Frame, area: Rect, state: &mut TuiState) {
     match &mut overlay {
         OverlayState::None => {}
         OverlayState::ThemePicker(picker) => {
-            if area.width >= 12 && area.height >= 6 {
-                let modal_w = area.width.saturating_sub(4).clamp(36.min(area.width), 66);
-                let modal_h = area.height.saturating_sub(2).clamp(10.min(area.height), 22);
-                let modal_x = area.x + area.width.saturating_sub(modal_w) / 2;
-                let modal_y = area.y + area.height.saturating_sub(modal_h) / 2;
-                let modal_rect = Rect::new(modal_x, modal_y, modal_w, modal_h);
-                clear_box_area(frame.buffer_mut(), modal_rect);
-            }
             let layout = draw_theme_picker_layout(
                 frame,
                 area,
@@ -179,20 +171,6 @@ pub fn render_overlay(frame: &mut Frame, area: Rect, state: &mut TuiState) {
     state.overlay = overlay;
 }
 
-fn centered_modal(area: Rect, max_w: u16, max_h: u16) -> Rect {
-    let w = area
-        .width
-        .saturating_sub(4)
-        .clamp(24.min(area.width), max_w);
-    let h = area
-        .height
-        .saturating_sub(2)
-        .clamp(8.min(area.height), max_h);
-    let x = area.x + area.width.saturating_sub(w) / 2;
-    let y = area.y + area.height.saturating_sub(h) / 2;
-    Rect::new(x, y, w, h)
-}
-
 fn render_search_modal(
     frame: &mut Frame,
     area: Rect,
@@ -201,7 +179,7 @@ fn render_search_modal(
     selected: usize,
     state: &mut TuiState,
 ) {
-    let modal = centered_modal(area, 68, 18);
+    let modal = centered_modal_rect(area, 68, 18);
     clear_box_area(frame.buffer_mut(), modal);
     state.hitmap.push(modal, HitTarget::OverlayBody(modal));
 
@@ -287,7 +265,7 @@ fn render_command_palette_modal(
     state: &mut TuiState,
 ) {
     let commands = TuiState::filtered_commands(query);
-    let modal = centered_modal(area, 62, 16);
+    let modal = centered_modal_rect(area, 62, 16);
     clear_box_area(frame.buffer_mut(), modal);
     state.hitmap.push(modal, HitTarget::OverlayBody(modal));
 
@@ -358,7 +336,7 @@ fn render_command_palette_modal(
 }
 
 fn render_help_modal(frame: &mut Frame, area: Rect, scroll: usize, state: &mut TuiState) {
-    let modal = centered_modal(area, 64, 22);
+    let modal = centered_modal_rect(area, 64, 22);
     clear_box_area(frame.buffer_mut(), modal);
     state.hitmap.push(modal, HitTarget::OverlayBody(modal));
 

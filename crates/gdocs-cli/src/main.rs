@@ -2,6 +2,7 @@
 //! HTTP server (`gdocs serve`), MCP server (`gdocs mcp`), self-updater (`gdocs update`),
 //! and RTT-style editorial TUI (`gdocs`, `gdocs --demo`).
 
+#![forbid(unsafe_code)]
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
 mod auth_cmd;

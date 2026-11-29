@@ -4,8 +4,8 @@
 use std::time::Instant;
 
 use bitefoundry_tui_mouse::{encode_osc52, extract_selection_text, ScrollbarAction};
-use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 
 use crate::action::{

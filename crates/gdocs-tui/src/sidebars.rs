@@ -48,12 +48,13 @@ fn render_docs_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     }
     let header_rect = Rect::new(area.x, area.y, area.width, 1);
     let title = format!("Documents ({})", state.docs.len());
+    let frame_styles = state.palette.frame_styles();
     render_section_header(
         buf,
         header_rect,
         &title,
         state.focus == FocusPane::Docs,
-        &state.palette,
+        &frame_styles,
     );
 
     let list_y = area.y.saturating_add(1);
@@ -145,12 +146,13 @@ fn render_outline_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         return;
     }
     let header_rect = Rect::new(area.x, area.y, area.width, 1);
+    let frame_styles = state.palette.frame_styles();
     render_section_header(
         buf,
         header_rect,
         "Outline",
         state.focus == FocusPane::Outline,
-        &state.palette,
+        &frame_styles,
     );
 
     let list_y = area.y.saturating_add(1);
@@ -259,12 +261,13 @@ pub fn render_right_comments(buf: &mut Buffer, area: Rect, state: &mut TuiState)
 
     let open_count = state.unresolved_comment_count();
     let header_title = format!("Comments ({open_count} open)");
+    let frame_styles = state.palette.frame_styles();
     render_section_header(
         buf,
         Rect::new(area.x, area.y, area.width, 1),
         &header_title,
         state.focus == FocusPane::Comments,
-        &state.palette,
+        &frame_styles,
     );
 
     let body_y = area.y.saturating_add(1);

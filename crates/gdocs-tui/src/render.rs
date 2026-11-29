@@ -7,7 +7,10 @@ use ratatui::style::Style;
 use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
-use crate::chrome::{draw_rounded_frame, middle_truncate, truncate_width, FrameHeader, FrameHint};
+use crate::chrome::{
+    draw_rounded_frame, middle_truncate, paint_vertical_divider, render_responsive_keycap_hints,
+    truncate_width, FrameHeader, FrameHint,
+};
 use crate::doc_view::render_doc_view;
 use crate::hitmap::{ButtonId, DividerId, HitTarget};
 use crate::overlays::{render_onboarding, render_overlay};
@@ -75,13 +78,16 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
             tabs: &[],
             hints: &hints,
         };
+        let frame_styles = state.palette.frame_styles();
         let inner = draw_rounded_frame(
             frame.buffer_mut(),
             frame_area,
             &header,
-            &state.palette,
+            &frame_styles,
             hover_pos,
             &mut state.hitmap,
+            HitTarget::TabPill,
+            HitTarget::Button,
         );
         render_onboarding(frame, inner, state);
     } else {
@@ -134,13 +140,16 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
             tabs: &[],
             hints: &hints,
         };
+        let frame_styles = state.palette.frame_styles();
         let inner = draw_rounded_frame(
             frame.buffer_mut(),
             frame_area,
             &header,
-            &state.palette,
+            &frame_styles,
             hover_pos,
             &mut state.hitmap,
+            HitTarget::TabPill,
+            HitTarget::Button,
         );
         render_workspace_panes(frame.buffer_mut(), inner, state);
     }
@@ -238,13 +247,14 @@ fn render_workspace_panes(buf: &mut Buffer, inner: Rect, state: &mut TuiState) {
     render_left_sidebar(buf, left_rect, state);
 
     // Paint left vertical hairline divider `│` + generous 3-col hit rect
+    let frame_styles = state.palette.frame_styles();
     paint_vertical_divider(
         buf,
         div_left_x,
         inner.y,
         inner.height,
         state.divider_drag.active_id() == Some(DividerId::Left),
-        state,
+        &frame_styles,
     );
     state.hitmap.push(
         divider_hit_rect(div_left_x, inner.y, inner.height, 1),
@@ -266,7 +276,7 @@ fn render_workspace_panes(buf: &mut Buffer, inner: Rect, state: &mut TuiState) {
             inner.y,
             inner.height,
             state.divider_drag.active_id() == Some(DividerId::Right),
-            state,
+            &frame_styles,
         );
         state.hitmap.push(
             divider_hit_rect(div_right_x, inner.y, inner.height, 1),
@@ -304,26 +314,6 @@ fn render_narrow_strip(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     );
 }
 
-fn paint_vertical_divider(
-    buf: &mut Buffer,
-    x: u16,
-    y_start: u16,
-    height: u16,
-    dragging: bool,
-    state: &TuiState,
-) {
-    let style = if dragging {
-        state.palette.accent()
-    } else {
-        state.palette.rule()
-    };
-    for y in y_start..y_start.saturating_add(height) {
-        if x < buf.area.right() && y < buf.area.bottom() {
-            buf[(x, y)].set_symbol("│").set_style(style);
-        }
-    }
-}
-
 fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     if area.width < 12 || area.height == 0 {
         return;
@@ -358,49 +348,24 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         ]
     };
 
-    let measure_hints = |items: &[(&str, &str)]| -> u16 {
-        let mut total = 0usize;
-        for (idx, (k, lbl)) in items.iter().enumerate() {
-            if idx > 0 {
-                total += 3; // " · "
-            }
-            total += UnicodeWidthStr::width(*k) + 1 + UnicodeWidthStr::width(*lbl);
-        }
-        u16::try_from(total).unwrap_or(0)
-    };
-
     let mouse_w = u16::try_from(UnicodeWidthStr::width(mouse_label)).unwrap_or(0);
-    let max_right = area.width.saturating_sub(18);
-    let chosen_hints = hint_sets
-        .iter()
-        .copied()
-        .find(|items| {
-            let hw = measure_hints(items);
-            hw.saturating_add(mouse_w).saturating_add(3) <= max_right
-        })
-        .unwrap_or(&[]);
-
-    let mut right_x = area.right().saturating_sub(1);
-    if !chosen_hints.is_empty() {
-        let hw = measure_hints(chosen_hints);
-        right_x = right_x.saturating_sub(hw);
-        let mut hx = right_x;
-        for (idx, (k, lbl)) in chosen_hints.iter().enumerate() {
-            if idx > 0 {
-                buf.set_stringn(hx, y, " · ", 3, p.rule());
-                hx = hx.saturating_add(3);
-            }
-            let kw = u16::try_from(UnicodeWidthStr::width(*k)).unwrap_or(0);
-            buf.set_stringn(hx, y, k, usize::from(kw), p.keycap());
-            hx = hx.saturating_add(kw);
-            buf.set_stringn(hx, y, " ", 1, Style::default());
-            hx = hx.saturating_add(1);
-            let lw = u16::try_from(UnicodeWidthStr::width(*lbl)).unwrap_or(0);
-            buf.set_stringn(hx, y, lbl, usize::from(lw), p.muted());
-            hx = hx.saturating_add(lw);
-        }
-        right_x = right_x.saturating_sub(2);
-    }
+    let hints_budget = area.width.saturating_sub(18).saturating_sub(mouse_w + 3);
+    let right_edge = area.right().saturating_sub(1);
+    let hints_left = render_responsive_keycap_hints(
+        buf,
+        right_edge,
+        y,
+        hints_budget,
+        hint_sets,
+        p.keycap(),
+        p.muted(),
+        p.rule(),
+    );
+    let mut right_x = if hints_left < right_edge {
+        hints_left.saturating_sub(2)
+    } else {
+        right_edge
+    };
 
     if right_x > area.x.saturating_add(mouse_w + 8) {
         right_x = right_x.saturating_sub(mouse_w);

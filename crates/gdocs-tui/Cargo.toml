@@ -10,8 +10,8 @@ description = "RTT-style editorial terminal UI for @bitefoundry/gdocs"
 anyhow.workspace = true
 arboard.workspace = true
 bitefoundry-theme.workspace = true
+bitefoundry-tui-chrome.workspace = true
 bitefoundry-tui-mouse.workspace = true
-crossterm.workspace = true
 gdocs-core = { path = "../gdocs-core" }
 google-core = { path = "../google-core" }
 open.workspace = true

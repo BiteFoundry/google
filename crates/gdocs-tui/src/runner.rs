@@ -1,5 +1,6 @@
 //! Interactive terminal event loop (`run_tui`) with pre-raw-mode OSC 11 probing,
-//! `?1003h` hover capture, `Alt+M` live toggle, panic-safe teardown, and zero-idle redraws.
+//! DEC Mode 2026 synchronized rendering, `?1003h` hover capture, `Alt+M` live toggle,
+//! panic-safe teardown, and zero-idle redraws.
 
 use std::io::{self, Write};
 use std::sync::Arc;
@@ -7,16 +8,12 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use bitefoundry_theme::{discover_app_themes, probe_terminal_brightness, DEFAULT_OSC11_TIMEOUT};
-use bitefoundry_tui_mouse::{write_disable_mouse, write_enable_mouse_any};
-use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, MouseEventKind};
-use crossterm::terminal::{
-    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
-};
-use crossterm::ExecutableCommand;
+use bitefoundry_tui_chrome::{draw_synchronized, install_panic_hook, TerminalGuard};
 use gdocs_core::{DocDetail, DocSummary, GdocsService, ParseOptions, GOOGLE_DOC_MIME};
 use google_core::{resolve_config_dir, GoogleConfig};
 use ratatui::backend::CrosstermBackend;
 use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::{self, Event, MouseEvent, MouseEventKind};
 use ratatui::Terminal;
 
 use crate::action::{handle_key_event, handle_mouse_event};
@@ -32,35 +29,6 @@ pub struct TuiLaunchConfig {
     pub theme: Option<String>,
     pub read_only: bool,
     pub initial_doc: Option<DocDetail>,
-}
-
-/// RAII guard guaranteeing terminal restoration on normal exit, error, or unwind.
-struct TerminalGuard;
-
-impl TerminalGuard {
-    fn enter() -> Result<Self> {
-        enable_raw_mode()?;
-        let mut stdout = io::stdout();
-        stdout.execute(EnterAlternateScreen)?;
-        stdout.execute(EnableMouseCapture)?;
-        write_enable_mouse_any(&mut stdout)?;
-        Ok(Self)
-    }
-}
-
-impl Drop for TerminalGuard {
-    fn drop(&mut self) {
-        restore_terminal_best_effort();
-    }
-}
-
-fn restore_terminal_best_effort() {
-    let mut stdout = io::stdout();
-    let _ = write_disable_mouse(&mut stdout);
-    let _ = stdout.execute(DisableMouseCapture);
-    let _ = stdout.execute(LeaveAlternateScreen);
-    let _ = stdout.flush();
-    let _ = disable_raw_mode();
 }
 
 /// Runs the interactive `gdocs` TUI event loop.
@@ -199,14 +167,10 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
         TuiState::new_onboarding(&effective_theme, probed_brightness)
     };
 
-    // Install panic hook that cleans up raw mode & alternate screen before printing panic details.
-    let prev_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        restore_terminal_best_effort();
-        prev_hook(info);
-    }));
+    // Install idempotent panic hook that restores ?2026l, cursor, mouse, alt-screen & ConPTY QuickEdit.
+    install_panic_hook();
 
-    let _guard = TerminalGuard::enter()?;
+    let guard = TerminalGuard::enter(true, false)?;
     let backend = CrosstermBackend::new(io::stdout());
     let mut terminal = Terminal::new(backend)?;
     terminal.clear()?;
@@ -216,8 +180,9 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
 
     while !state.should_quit {
         if dirty {
-            terminal.draw(|f| render(f, &mut state))?;
-            last_buffer = Some(terminal.current_buffer_mut().clone());
+            if draw_synchronized(&mut terminal, |f| render(f, &mut state))? {
+                last_buffer = Some(terminal.current_buffer_mut().clone());
+            }
             dirty = false;
         }
 
@@ -347,13 +312,13 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
             let ev = event::read()?;
             if matches!(
                 ev,
-                Event::Mouse(crossterm::event::MouseEvent {
+                Event::Mouse(MouseEvent {
                     kind: MouseEventKind::Moved,
                     ..
                 })
             ) && matches!(
                 batch.last(),
-                Some(Event::Mouse(crossterm::event::MouseEvent {
+                Some(Event::Mouse(MouseEvent {
                     kind: MouseEventKind::Moved,
                     ..
                 }))
@@ -374,11 +339,11 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
                 }
                 Event::Key(key) => {
                     let out = handle_key_event(&mut state, key);
-                    apply_outcome(out, &mut dirty);
+                    apply_outcome(out, &guard, &mut dirty);
                 }
                 Event::Mouse(mouse) => {
                     let out = handle_mouse_event(&mut state, mouse, last_buffer.as_ref(), now);
-                    apply_outcome(out, &mut dirty);
+                    apply_outcome(out, &guard, &mut dirty);
                 }
                 _ => {}
             }
@@ -391,19 +356,12 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
     Ok(())
 }
 
-fn apply_outcome(out: crate::action::ActionOutcome, dirty: &mut bool) {
+fn apply_outcome(out: crate::action::ActionOutcome, guard: &TerminalGuard, dirty: &mut bool) {
     if out.dirty {
         *dirty = true;
     }
     if let Some(enabled) = out.toggle_mouse_capture {
-        let mut stdout = io::stdout();
-        if enabled {
-            let _ = stdout.execute(EnableMouseCapture);
-            let _ = write_enable_mouse_any(&mut stdout);
-        } else {
-            let _ = write_disable_mouse(&mut stdout);
-            let _ = stdout.execute(DisableMouseCapture);
-        }
+        let _ = guard.set_mouse_capture(enabled);
     }
     if let Some(text) = out.copied_text {
         if let Ok(mut cb) = arboard::Clipboard::new() {

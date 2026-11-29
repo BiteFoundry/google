@@ -1,5 +1,6 @@
 //! Zero-login public Google Docs Markdown export reader (`/document/d/{id}/export?format=md`).
 
+use bitefoundry_runtime::safe_text::compose_hangul_nfd;
 use google_core::{GoogleError, GoogleResourceKind, Result};
 use percent_encoding::percent_decode_str;
 use reqwest::header::{CONTENT_DISPOSITION, CONTENT_TYPE, USER_AGENT};
@@ -361,38 +362,6 @@ fn clean_filename_title(raw: &str) -> Option<String> {
     };
     let title = composed[..composed.len() - strip_len].trim();
     (!title.is_empty()).then(|| title.to_string())
-}
-
-/// Composes macOS-style Hangul NFD Jamo (`U+1100..U+11C2`) into NFC precomposed syllables
-/// (`U+AC00..U+D7A3`) per Unicode §3.12 so Korean filenames render cleanly in Windows/TUI grids.
-fn compose_hangul_nfd(input: &str) -> String {
-    let chars: Vec<char> = input.chars().collect();
-    let mut out = String::with_capacity(input.len());
-    let mut i = 0;
-    while i < chars.len() {
-        let cp = chars[i] as u32;
-        if (0x1100..=0x1112).contains(&cp) && i + 1 < chars.len() {
-            let v_cp = chars[i + 1] as u32;
-            if (0x1161..=0x1175).contains(&v_cp) {
-                let mut syl = 0xAC00 + ((cp - 0x1100) * 21 + (v_cp - 0x1161)) * 28;
-                i += 2;
-                if i < chars.len() {
-                    let t_cp = chars[i] as u32;
-                    if (0x11A8..=0x11C2).contains(&t_cp) {
-                        syl += t_cp - 0x11A7;
-                        i += 1;
-                    }
-                }
-                if let Some(ch) = char::from_u32(syl) {
-                    out.push(ch);
-                    continue;
-                }
-            }
-        }
-        out.push(chars[i]);
-        i += 1;
-    }
-    out
 }
 
 fn scan_markdown(md: &str) -> (Vec<DocSection>, Vec<String>, Vec<DocLink>) {

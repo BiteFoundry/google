@@ -1,6 +1,9 @@
 //! Core TUI state machine (`TuiState`, `FocusPane`, `OverlayState`, `CommandEntry`).
 
-use bitefoundry_theme::{TerminalBrightness, ThemeCatalog, ThemePickerLayout, ThemePickerState};
+use bitefoundry_theme::{
+    detect_terminal_tier, TerminalBrightness, TerminalColorTier, ThemeCatalog, ThemePickerLayout,
+    ThemePickerState,
+};
 use bitefoundry_tui_mouse::{
     ClickTracker, DragSelectionState, HoverState, LinkHitMap, PaneDividerDrag, ScrollbarDrag,
 };
@@ -489,9 +492,18 @@ impl TuiState {
 
     /// Applies a theme preview immediately from the catalog without saving yet.
     pub fn apply_theme_preview(&mut self, theme_id: &str) {
+        let tier = if self.demo_mode {
+            TerminalColorTier::TrueColor
+        } else {
+            detect_terminal_tier()
+        };
         if let Some(entry) = self.theme_catalog.get(theme_id) {
             self.theme_id = entry.id.clone();
-            self.palette = EditorialPalette::from_tokens(entry.id.clone(), entry.tokens.clone());
+            self.palette = EditorialPalette::from_tokens_for_tier(
+                entry.id.clone(),
+                entry.tokens.clone(),
+                tier,
+            );
         } else {
             let pal =
                 EditorialPalette::resolve(theme_id, &self.theme_catalog, self.demo_mode, None);

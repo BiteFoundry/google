@@ -3,6 +3,8 @@
 use ratatui::style::{Modifier, Style};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+pub use bitefoundry_tui_chrome::wrap_plain_text;
+
 use crate::chrome::truncate_width;
 use crate::palette::EditorialPalette;
 
@@ -408,45 +410,6 @@ fn split_wrap_tokens(s: &str) -> Vec<&str> {
         tokens.push(&s[start..]);
     }
     tokens
-}
-
-/// Plain-text wrapper helper reused by sidebars & headings.
-pub fn wrap_plain_text(text: &str, max_w: usize) -> Vec<String> {
-    if max_w == 0 {
-        return Vec::new();
-    }
-    let mut lines = Vec::new();
-    let mut cur = String::new();
-    let mut cur_w = 0usize;
-    for token in split_wrap_tokens(text) {
-        let tw = UnicodeWidthStr::width(token);
-        if cur_w > 0 && cur_w + tw > max_w {
-            lines.push(cur.trim_end().to_string());
-            cur.clear();
-            cur_w = 0;
-            if token.trim().is_empty() {
-                continue;
-            }
-        }
-        if tw <= max_w {
-            cur.push_str(token);
-            cur_w += tw;
-        } else {
-            for ch in token.chars() {
-                let cw = UnicodeWidthChar::width(ch).unwrap_or(0);
-                if cur_w + cw > max_w && cur_w > 0 {
-                    lines.push(std::mem::take(&mut cur));
-                    cur_w = 0;
-                }
-                cur.push(ch);
-                cur_w += cw;
-            }
-        }
-    }
-    if !cur.is_empty() || lines.is_empty() {
-        lines.push(cur.trim_end().to_string());
-    }
-    lines
 }
 
 #[cfg(test)]

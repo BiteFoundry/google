@@ -1,7 +1,7 @@
 //! Per-frame mouse hit-testing registry (`HitMap` & `HitTarget`).
 
 use bitefoundry_tui_mouse::ScrollbarGeom;
-use ratatui::layout::{Position, Rect};
+use ratatui::layout::Rect;
 
 /// Vertical pane divider identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -62,51 +62,4 @@ pub enum HitTarget {
 }
 
 /// Per-frame ordered hit-testing registry (later entries win on overlap).
-#[derive(Debug, Clone, Default)]
-pub struct HitMap {
-    entries: Vec<(Rect, HitTarget)>,
-}
-
-impl HitMap {
-    /// Creates an empty hit map.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-        }
-    }
-
-    /// Clears all entries at the beginning of a frame while preserving allocation.
-    pub fn clear(&mut self) {
-        self.entries.clear();
-    }
-
-    /// Registers a non-empty hit rectangle for `target`.
-    pub fn push(&mut self, rect: Rect, target: HitTarget) {
-        if rect.width == 0 || rect.height == 0 {
-            return;
-        }
-        self.entries.push((rect, target));
-    }
-
-    /// Resolves the topmost [`HitTarget`] containing `(col, row)`.
-    #[must_use]
-    pub fn hit(&self, col: u16, row: u16) -> Option<HitTarget> {
-        let pos = Position::new(col, row);
-        self.entries
-            .iter()
-            .rev()
-            .find(|(rect, _)| rect.contains(pos))
-            .map(|(_, target)| *target)
-    }
-
-    /// Returns the first registered [`Rect`] matching `predicate` (useful in integration tests).
-    #[must_use]
-    pub fn find_rect(&self, predicate: impl Fn(HitTarget) -> bool) -> Option<Rect> {
-        self.entries
-            .iter()
-            .rev()
-            .find(|(_, target)| predicate(*target))
-            .map(|(rect, _)| *rect)
-    }
-}
+pub type HitMap = bitefoundry_tui_mouse::HitMap<HitTarget>;

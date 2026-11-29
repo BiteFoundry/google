@@ -1,0 +1,367 @@
+//! Authentication, profile diagnostics, and [`GdocsService`] construction for `gdocs-cli`
+//! (`login`, `whoami`, `doctor`).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Result;
+use clap::Args;
+use gdocs_core::{AccountMeta, GdocsApiClient, GdocsService};
+use google_core::auth::{
+    build_authorization_url, exchange_adc_token, exchange_authorization_code,
+    exchange_service_account_token, generate_oauth_state, generate_pkce, load_adc_credentials,
+    load_service_account_key, GOOGLE_TOKEN_URL,
+};
+use google_core::http::build_reqwest_client;
+use google_core::{
+    account_cache_db_path, resolve_config_dir, AccountProfile, AccountTokenProvider, AuthMode,
+    GoogleConfig, GoogleHttpClient, GoogleHttpConfig, GoogleStorage, KeyringTokenStore,
+    LoopbackListener, OAuthStartParams, TokenStore, DOCS_READ_SCOPES, DOCS_WRITE_SCOPES,
+};
+use serde_json::{json, Value};
+
+/// Global CLI context passed to every command handler.
+#[derive(Debug, Clone)]
+pub struct GlobalContext {
+    pub account: Option<String>,
+    pub demo: bool,
+    pub theme: Option<String>,
+    pub json: bool,
+    pub read_only: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct LoginArgs {
+    /// Authenticate via BYO OAuth 2.0 PKCE in the browser.
+    #[arg(long)]
+    pub oauth: bool,
+    /// OAuth 2.0 client ID (required for --oauth).
+    #[arg(long)]
+    pub client_id: Option<String>,
+    /// Optional OAuth 2.0 client secret.
+    #[arg(long)]
+    pub client_secret: Option<String>,
+    /// Authenticate via gcloud Application Default Credentials.
+    #[arg(long)]
+    pub adc: bool,
+    /// Optional explicit path to application_default_credentials.json.
+    #[arg(long)]
+    pub adc_path: Option<PathBuf>,
+    /// Authenticate via a Google Cloud Service Account JSON key file.
+    #[arg(long)]
+    pub service_account: Option<PathBuf>,
+    /// Request read-only Docs & Drive scopes only.
+    #[arg(long)]
+    pub readonly: bool,
+    /// Print the OAuth URL without automatically opening the browser.
+    #[arg(long)]
+    pub no_browser: bool,
+    /// Optional corporate root CA PEM bundle path.
+    #[arg(long)]
+    pub ca_cert: Option<PathBuf>,
+}
+
+/// Prints a `serde_json::Value` as pretty JSON.
+pub fn print_json(value: &Value) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(())
+}
+
+/// Builds a [`GdocsService`] for either offline `--demo` mode or the active live account.
+pub fn build_service(ctx: &GlobalContext, force_readonly: bool) -> Result<Arc<GdocsService>> {
+    if ctx.demo {
+        return Ok(Arc::new(GdocsService::new_demo(
+            ctx.read_only || force_readonly,
+        )?));
+    }
+
+    let config_dir = resolve_config_dir()?;
+    let config = GoogleConfig::load(&config_dir)?;
+    let (account_name, profile_opt) = config.resolve_account(ctx.account.as_deref())?;
+    let profile = profile_opt.cloned().ok_or_else(|| {
+        anyhow::anyhow!(
+            "Account '{}' is not configured. Run `gdocs login --adc` or `gdocs login --oauth --client-id <ID>`, or try `gdocs --demo`.",
+            account_name
+        )
+    })?;
+
+    let ca_cert_path = profile.ca_cert_path.as_deref().map(PathBuf::from);
+    let http_cfg = GoogleHttpConfig {
+        ca_cert_path: ca_cert_path.clone(),
+        ..GoogleHttpConfig::default()
+    };
+    let reqwest_client = build_reqwest_client(http_cfg.timeout, ca_cert_path.as_ref())?;
+    let store: Arc<dyn TokenStore> = Arc::new(KeyringTokenStore::new(&config_dir));
+    let provider = Arc::new(AccountTokenProvider::new(
+        account_name,
+        profile.clone(),
+        store,
+        reqwest_client,
+        GOOGLE_TOKEN_URL,
+        "gdocs",
+    ));
+    let google_http = GoogleHttpClient::new(http_cfg, provider)?;
+    let api = GdocsApiClient::new(google_http);
+
+    let db_path = account_cache_db_path(&config_dir, account_name)?;
+    let storage = GoogleStorage::open(&db_path)?;
+    let readonly = ctx.read_only || force_readonly || profile.readonly;
+
+    let meta = AccountMeta {
+        account: account_name.to_string(),
+        auth_mode: profile.auth_mode.as_str().to_string(),
+        email: profile.email,
+        granted_scopes: profile.granted_scopes,
+    };
+    Ok(Arc::new(GdocsService::new_live(
+        api, storage, meta, readonly,
+    )))
+}
+
+pub async fn run_login(ctx: &GlobalContext, args: LoginArgs) -> Result<()> {
+    let config_dir = resolve_config_dir()?;
+    let mut config = GoogleConfig::load(&config_dir)?;
+    let account = ctx
+        .account
+        .clone()
+        .unwrap_or_else(|| config.active_account.clone());
+    google_core::validate_account_name(&account)?;
+
+    let scopes: Vec<&str> = if args.readonly {
+        DOCS_READ_SCOPES.to_vec()
+    } else {
+        DOCS_WRITE_SCOPES.to_vec()
+    };
+
+    let http = build_reqwest_client(Duration::from_secs(30), args.ca_cert.as_ref())?;
+    let store = KeyringTokenStore::new(&config_dir);
+
+    let (auth_mode, token, email, client_id, client_secret, sa_path, adc_path) =
+        if let Some(sa) = args.service_account {
+            let key = load_service_account_key(&sa)?;
+            let tok = exchange_service_account_token(&http, None, &key, &scopes).await?;
+            (
+                AuthMode::ServiceAccount,
+                tok,
+                Some(key.client_email),
+                None,
+                None,
+                Some(sa.display().to_string()),
+                None,
+            )
+        } else if args.adc {
+            let adc = load_adc_credentials(args.adc_path.as_deref())?;
+            let tok = exchange_adc_token(&http, GOOGLE_TOKEN_URL, &adc).await?;
+            (
+                AuthMode::Adc,
+                tok,
+                None,
+                None,
+                None,
+                None,
+                args.adc_path.map(|p| p.display().to_string()),
+            )
+        } else {
+            let cid = args
+                .client_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "Pass `--oauth --client-id <ID>`, `--adc`, or `--service-account <PATH>`"
+                    )
+                })?;
+            let pkce = generate_pkce();
+            let state = generate_oauth_state();
+            let listener = LoopbackListener::bind().await?;
+            let redirect_uri = listener.redirect_uri().to_string();
+            let auth_url = build_authorization_url(&OAuthStartParams {
+                client_id: cid,
+                redirect_uri: &redirect_uri,
+                scopes: &scopes,
+                state: &state,
+                code_challenge: &pkce.challenge,
+                auth_base_url: None,
+            })?;
+
+            eprintln!("Open this URL to authorize Google Docs:\n  {auth_url}");
+            if !args.no_browser {
+                let _ = open::that(&auth_url);
+            }
+            let cb = listener
+                .wait_for_callback(&state, Duration::from_secs(180))
+                .await?;
+            let tok = exchange_authorization_code(
+                &http,
+                GOOGLE_TOKEN_URL,
+                cid,
+                args.client_secret.as_deref(),
+                &cb.code,
+                &pkce.verifier,
+                &redirect_uri,
+            )
+            .await?;
+            (
+                AuthMode::OAuth,
+                tok,
+                None,
+                Some(cid.to_string()),
+                args.client_secret,
+                None,
+                None,
+            )
+        };
+
+    let backend = store.save_with_backend(&account, &token)?;
+    let granted_scopes = if token.granted_scopes.is_empty() {
+        scopes.iter().map(|s| (*s).to_string()).collect()
+    } else {
+        token.granted_scopes.clone()
+    };
+
+    let profile = AccountProfile {
+        auth_mode,
+        readonly: args.readonly,
+        client_id,
+        client_secret,
+        service_account_path: sa_path,
+        adc_path,
+        ca_cert_path: args.ca_cert.map(|p| p.display().to_string()),
+        email: email.clone(),
+        granted_scopes: granted_scopes.clone(),
+    };
+    config.upsert_account(&account, profile)?;
+    config.active_account = account.clone();
+    config.save(&config_dir)?;
+
+    if ctx.json {
+        print_json(&json!({
+            "ok": true,
+            "account": account,
+            "auth_mode": auth_mode.as_str(),
+            "readonly": args.readonly,
+            "email": email,
+            "token_backend": format!("{backend:?}"),
+            "granted_scopes": granted_scopes,
+        }))?;
+    } else {
+        println!(
+            "Logged in account '{account}' via {} (readonly={}, scopes={}).",
+            auth_mode.as_str(),
+            args.readonly,
+            granted_scopes.len()
+        );
+    }
+    Ok(())
+}
+
+pub fn run_whoami(ctx: &GlobalContext) -> Result<()> {
+    if ctx.demo {
+        let svc = GdocsService::new_demo(ctx.read_only)?;
+        let status = svc.status()?;
+        if ctx.json {
+            return print_json(&json!(status));
+        }
+        println!("Account: demo (offline --demo mode)");
+        println!("Cached docs: {}", status.cached_docs_count);
+        return Ok(());
+    }
+
+    let config_dir = resolve_config_dir()?;
+    let config = GoogleConfig::load(&config_dir)?;
+    let (account, profile_opt) = config.resolve_account(ctx.account.as_deref())?;
+    let store = KeyringTokenStore::new(&config_dir);
+    let token = store.load(account).ok().flatten();
+
+    let payload = json!({
+        "account": account,
+        "configured": profile_opt.is_some(),
+        "auth_mode": profile_opt.map(|p| p.auth_mode.as_str()),
+        "readonly": profile_opt.is_some_and(|p| p.readonly),
+        "email": profile_opt.and_then(|p| p.email.clone()),
+        "has_token": token.is_some(),
+        "token_expired_soon": token.as_ref().map(|t| t.is_expired_soon(60)),
+        "granted_scopes": profile_opt.map(|p| p.granted_scopes.clone()).unwrap_or_default(),
+    });
+
+    if ctx.json {
+        return print_json(&payload);
+    }
+
+    match profile_opt {
+        Some(p) => {
+            println!("Account: {account}");
+            println!("Auth mode: {}", p.auth_mode);
+            println!("Readonly: {}", p.readonly);
+            if let Some(email) = &p.email {
+                println!("Email: {email}");
+            }
+            println!(
+                "Token stored: {}",
+                if token.is_some() { "yes" } else { "no" }
+            );
+            println!("Scopes: {}", p.granted_scopes.len());
+        }
+        None => {
+            println!("Not logged in (active account: '{account}').");
+            println!(
+                "Run `gdocs login --adc`, `gdocs login --oauth --client-id <ID>`, or `gdocs --demo`."
+            );
+        }
+    }
+    Ok(())
+}
+
+pub fn run_doctor(ctx: &GlobalContext) -> Result<()> {
+    let config_dir = resolve_config_dir()?;
+    let config = GoogleConfig::load(&config_dir)?;
+    let (account, profile_opt) = config.resolve_account(ctx.account.as_deref())?;
+    let db_path = account_cache_db_path(&config_dir, account)?;
+    let store = KeyringTokenStore::new(&config_dir);
+    let has_token = store.load(account).ok().flatten().is_some();
+
+    let db_status = if db_path.exists() {
+        GoogleStorage::open(&db_path)
+            .and_then(|s| Ok((s.schema_version()?, s.journal_mode()?)))
+            .ok()
+    } else {
+        None
+    };
+
+    let report = json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "config_dir": config_dir.display().to_string(),
+        "active_account": account,
+        "account_configured": profile_opt.is_some(),
+        "has_token": has_token,
+        "cache_db_path": db_path.display().to_string(),
+        "cache_db_exists": db_path.exists(),
+        "cache_schema_version": db_status.as_ref().map(|(v, _)| *v),
+        "cache_journal_mode": db_status.as_ref().map(|(_, m)| m.as_str()),
+        "demo_mode": ctx.demo,
+    });
+
+    if ctx.json {
+        return print_json(&report);
+    }
+
+    println!("gdocs doctor v{}", env!("CARGO_PKG_VERSION"));
+    println!("  Config dir: {}", config_dir.display());
+    println!(
+        "  Account: {} (configured={}, token={})",
+        account,
+        profile_opt.is_some(),
+        has_token
+    );
+    println!(
+        "  Cache DB: {} (exists={})",
+        db_path.display(),
+        db_path.exists()
+    );
+    if let Some((ver, mode)) = db_status {
+        println!("  SQLite: schema v{ver}, journal_mode={mode}");
+    }
+    Ok(())
+}

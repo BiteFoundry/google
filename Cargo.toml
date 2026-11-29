@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/google-core"]
+members = ["crates/google-core", "crates/gdocs-core", "crates/gdocs-cli"]
 
 [workspace.package]
 version = "0.1.0"

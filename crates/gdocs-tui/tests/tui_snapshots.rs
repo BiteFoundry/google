@@ -481,3 +481,59 @@ fn scrollbar_drag_and_link_hover_preview_and_alt_m_toggle() {
     assert!(buffer_to_text(&small_buf).contains("resize >="));
     let _ = FocusPane::Docs;
 }
+
+#[test]
+fn reader_header_tabs_refresh_open_and_zero_double_bar_collisions() {
+    let mut state = TuiState::new_demo("editorial-light", None);
+    let buf_wide = draw_to_buffer(&mut state, 120, 36);
+    let txt_wide = buffer_to_text(&buf_wide);
+    assert!(!txt_wide.contains("││"), "wide frame must not contain ││");
+    assert!(
+        !txt_wide.contains("## "),
+        "reader must strip raw ## headings"
+    );
+    assert!(
+        !txt_wide.contains("### "),
+        "reader must strip raw ### headings"
+    );
+
+    // Clickable TabPill(1) inside Reader header switches to tab 1 (회의록 (KR))
+    let tab1_rect = state
+        .hitmap
+        .find_rect(|t| t == HitTarget::TabPill(1))
+        .expect("tab pill 1 hit target");
+    let t0 = Instant::now();
+    handle_mouse_event(
+        &mut state,
+        mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            tab1_rect.x + 1,
+            tab1_rect.y,
+        ),
+        None,
+        t0,
+    );
+    assert_eq!(state.active_tab_idx, 1);
+
+    // Korean 'ㄱ' -> 'r' triggers pending_refresh; 'ㅐ' -> 'o' triggers pending_open_url
+    state.pending_refresh = false;
+    handle_key_event(&mut state, key(KeyCode::Char('ㄱ'), KeyModifiers::NONE));
+    assert!(state.pending_refresh);
+
+    state.pending_open_url = None;
+    handle_key_event(&mut state, key(KeyCode::Char('ㅐ'), KeyModifiers::NONE));
+    assert!(state.pending_open_url.is_some());
+
+    // 3-pane comments open + scrolled must have ZERO `││` collisions anywhere!
+    let mut state3 = TuiState::new_demo("editorial-light", None);
+    let _ = draw_to_buffer(&mut state3, 120, 24);
+    handle_key_event(&mut state3, key(KeyCode::Char('c'), KeyModifiers::NONE));
+    let _ = draw_to_buffer(&mut state3, 120, 24);
+    state3.jump_to_section(2);
+    let buf3 = draw_to_buffer(&mut state3, 120, 24);
+    let txt3 = buffer_to_text(&buf3);
+    assert!(
+        !txt3.contains("││"),
+        "3-pane comments frame must never have ││ collision:\n{txt3}"
+    );
+}

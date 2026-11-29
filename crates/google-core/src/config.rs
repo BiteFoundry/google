@@ -88,6 +88,9 @@ pub struct AccountProfile {
     /// Optional path to a custom `application_default_credentials.json`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adc_path: Option<String>,
+    /// Optional Google Cloud quota/billing project ID (`x-goog-user-project` header, used with ADC).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_project_id: Option<String>,
     /// Optional corporate root CA PEM file path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ca_cert_path: Option<String>,
@@ -348,6 +351,7 @@ mod tests {
                 auth_mode: AuthMode::OAuth,
                 readonly: true,
                 client_id: Some("12345.apps.googleusercontent.com".to_string()),
+                quota_project_id: Some("my-gcp-project".to_string()),
                 granted_scopes: vec!["https://www.googleapis.com/auth/documents.readonly".into()],
                 ..AccountProfile::default()
             },

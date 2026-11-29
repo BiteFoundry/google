@@ -11,7 +11,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use gdocs_core::DEFAULT_COMPACT_CHARS;
 
-use crate::auth_cmd::{run_doctor, run_login, run_whoami, GlobalContext, LoginArgs};
+use crate::auth_cmd::{run_doctor, run_login, run_whoami, DoctorArgs, GlobalContext, LoginArgs};
 use crate::commands::{
     run_append, run_comments, run_create, run_edit, run_get, run_list, run_mcp, run_search,
     run_sections, run_serve, run_update, AppendArgs, CommentsCommand, CreateArgs, EditArgs,
@@ -61,7 +61,7 @@ enum Command {
     /// Show active account profile and credential status.
     Whoami,
     /// Diagnose configuration, token storage, and SQLite WAL cache health.
-    Doctor,
+    Doctor(DoctorArgs),
     /// Read a Google Doc as Markdown (compact by default).
     Get(GetArgs),
     /// List heading sections (H1-H6) with exact UTF-16 spans.
@@ -104,7 +104,7 @@ async fn main() -> Result<()> {
         return match command {
             Command::Login(args) => run_login(&ctx, args).await,
             Command::Whoami => run_whoami(&ctx),
-            Command::Doctor => run_doctor(&ctx),
+            Command::Doctor(args) => run_doctor(&ctx, args).await,
             Command::Get(args) => run_get(&ctx, args).await,
             Command::Sections(args) => run_sections(&ctx, args).await,
             Command::List(args) => run_list(&ctx, args).await,
@@ -255,6 +255,13 @@ mod tests {
         assert!(matches!(
             upd.command,
             Some(Command::Update(UpdateArgs { check: true, .. }))
+        ));
+
+        let doc_probe = Cli::try_parse_from(["gdocs", "doctor", "--probe", "-j"]).unwrap();
+        assert!(doc_probe.json);
+        assert!(matches!(
+            doc_probe.command,
+            Some(Command::Doctor(DoctorArgs { probe: true }))
         ));
     }
 }

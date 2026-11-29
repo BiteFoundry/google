@@ -193,9 +193,13 @@ pub fn draw_rounded_frame(
     }
 
     // Measure right-aligned clickable hints first so left title/tabs never collide with them.
+    // Reserve 1 `─` and 1 `" "` before `╮` (`[? Help] ─╮`), plus `" "` between hints.
     let mut placed_hints: Vec<(&FrameHint, u16, u16)> = Vec::new();
-    let mut right_cursor = x1.saturating_sub(1);
-    let min_left_reserve = x0.saturating_add(16).min(x1);
+    let mut right_cursor = x1.saturating_sub(2);
+    let title_min = u16::try_from(UnicodeWidthStr::width(title_prefix))
+        .unwrap_or(12)
+        .min(20);
+    let min_left_reserve = x0.saturating_add(5).saturating_add(title_min).min(x1);
     for hint in hints.iter().rev() {
         let w = u16::try_from(UnicodeWidthStr::width(hint.label.as_str())).unwrap_or(0);
         if w == 0 {
@@ -210,22 +214,35 @@ pub fn draw_rounded_frame(
         right_cursor = start_x.saturating_sub(1);
     }
 
-    for (hint, hx, hw) in placed_hints {
-        let rect = Rect::new(hx, y0, hw, 1);
-        let hovered = hover_pos.is_some_and(|p| rect.contains(p));
-        let style = if hovered {
-            palette.hover()
-        } else if hint.active {
-            palette.accent()
-        } else {
-            palette.muted()
-        };
-        buf.set_stringn(hx, y0, &hint.label, usize::from(hw), style);
-        hitmap.push(rect, HitTarget::Button(hint.button));
+    if !placed_hints.is_empty() {
+        let right_pad_x = x1.saturating_sub(2);
+        if right_pad_x > x0 {
+            buf[(right_pad_x, y0)]
+                .set_symbol(" ")
+                .set_style(Style::default());
+        }
+        for (hint, hx, hw) in placed_hints {
+            let rect = Rect::new(hx, y0, hw, 1);
+            let hovered = hover_pos.is_some_and(|p| rect.contains(p));
+            let style = if hovered {
+                palette.hover()
+            } else if hint.active {
+                palette.accent()
+            } else {
+                palette.muted()
+            };
+            buf.set_stringn(hx, y0, &hint.label, usize::from(hw), style);
+            hitmap.push(rect, HitTarget::Button(hint.button));
+            if hx > x0 + 1 {
+                buf[(hx.saturating_sub(1), y0)]
+                    .set_symbol(" ")
+                    .set_style(Style::default());
+            }
+        }
     }
 
-    // Left-aligned title + embedded tab pills (with breathing space after `╭─`)
-    let left_limit = right_cursor.saturating_sub(1);
+    // Left-aligned title + optional embedded tab pills (with breathing space after `╭─`)
+    let left_limit = right_cursor;
     let mut cx = x0.saturating_add(3);
     if cx < left_limit {
         buf[(x0.saturating_add(2), y0)]

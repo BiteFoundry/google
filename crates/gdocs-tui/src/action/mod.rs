@@ -124,14 +124,13 @@ pub fn handle_key_event(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcom
             toggle_comments(state);
             dirty()
         }
+        KeyCode::Char('r') | KeyCode::Char('R') => {
+            trigger_refresh(state);
+            dirty()
+        }
         KeyCode::Char('o') | KeyCode::Char('O') => {
-            if let Some(doc) = state.active_doc.as_ref() {
-                state.pending_open_url = Some(doc.web_view_link.clone());
-                state.toast = Some(format!("Opening {}", doc.title));
-                dirty()
-            } else {
-                ActionOutcome::default()
-            }
+            trigger_open_in_browser(state);
+            dirty()
         }
         KeyCode::Char('0') | KeyCode::Char('=') => {
             state.left_width_override = None;
@@ -388,6 +387,14 @@ fn handle_overlay_key(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcome 
 
 pub(crate) fn handle_button_click(state: &mut TuiState, btn: ButtonId) -> ActionOutcome {
     match btn {
+        ButtonId::Refresh => {
+            trigger_refresh(state);
+            dirty()
+        }
+        ButtonId::OpenInBrowser => {
+            trigger_open_in_browser(state);
+            dirty()
+        }
         ButtonId::ToggleComments => {
             toggle_comments(state);
             dirty()
@@ -419,6 +426,10 @@ pub(crate) fn handle_button_click(state: &mut TuiState, btn: ButtonId) -> Action
 
 pub(crate) fn execute_palette_command(state: &mut TuiState, cmd: PaletteCommand) -> ActionOutcome {
     match cmd {
+        PaletteCommand::Refresh => {
+            trigger_refresh(state);
+            dirty()
+        }
         PaletteCommand::ToggleComments => {
             toggle_comments(state);
             dirty()
@@ -443,10 +454,7 @@ pub(crate) fn execute_palette_command(state: &mut TuiState, cmd: PaletteCommand)
             dirty()
         }
         PaletteCommand::OpenInBrowser => {
-            if let Some(doc) = state.active_doc.as_ref() {
-                state.pending_open_url = Some(doc.web_view_link.clone());
-                state.toast = Some(format!("Opening {}", doc.title));
-            }
+            trigger_open_in_browser(state);
             dirty()
         }
         PaletteCommand::OpenHelp => {
@@ -457,6 +465,25 @@ pub(crate) fn execute_palette_command(state: &mut TuiState, cmd: PaletteCommand)
             state.should_quit = true;
             dirty()
         }
+    }
+}
+
+fn trigger_refresh(state: &mut TuiState) {
+    state.pending_refresh = true;
+    state.toast = Some("Refreshing…".to_string());
+}
+
+fn trigger_open_in_browser(state: &mut TuiState) {
+    if let Some(doc) = state.active_doc.as_ref() {
+        let url = doc.web_view_link.trim();
+        if !url.is_empty() {
+            state.pending_open_url = Some(url.to_string());
+            state.toast = Some(format!("Opening {}", doc.title));
+        } else {
+            state.toast = Some("No browser URL available for this document".to_string());
+        }
+    } else {
+        state.toast = Some("No active document to open".to_string());
     }
 }
 

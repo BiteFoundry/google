@@ -344,7 +344,7 @@ fn render_command_palette_modal(
 }
 
 fn render_help_modal(frame: &mut Frame, area: Rect, scroll: usize, state: &mut TuiState) {
-    let modal = centered_modal(area, 64, 20);
+    let modal = centered_modal(area, 64, 22);
     clear_box_area(frame.buffer_mut(), modal);
     state.hitmap.push(modal, HitTarget::OverlayBody(modal));
 
@@ -374,6 +374,7 @@ fn render_help_modal(frame: &mut Frame, area: Rect, scroll: usize, state: &mut T
         ),
         ("  [ / ]", "Switch previous / next document tab"),
         ("  Enter", "Open selected doc or jump to outline section"),
+        ("  r", "Refresh documents from Google Drive"),
         ("  c", "Toggle Comments sidebar"),
         ("  /  or  Ctrl+F", "Search documents (FTS5 + Korean/CJK)"),
         ("  Ctrl+K", "Open Command Palette"),
@@ -397,7 +398,7 @@ fn render_help_modal(frame: &mut Frame, area: Rect, scroll: usize, state: &mut T
         ),
         (
             "  한글 두벌식",
-            "Command shortcuts work under Korean IME (ㅂ→q, ㅊ→c)",
+            "Command shortcuts work under Korean IME (ㅂ→q, ㄱ→r, ㅐ→o, ㅊ→c)",
         ),
     ];
 

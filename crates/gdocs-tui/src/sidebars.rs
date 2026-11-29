@@ -59,7 +59,9 @@ fn render_docs_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         state.docs_scroll = max_scroll;
     }
 
-    let text_w = usize::from(area.width.saturating_sub(2));
+    // Inset scrollbar 1 col from the adjacent right vertical divider so `││` never collides.
+    let track_x = area.right().saturating_sub(2);
+    let text_w = usize::from(area.width.saturating_sub(3)).max(1);
     for (row_offset, (idx, summary)) in state
         .docs
         .iter()
@@ -69,7 +71,7 @@ fn render_docs_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         .enumerate()
     {
         let y = list_y.saturating_add(row_offset as u16);
-        let row_rect = Rect::new(area.x, y, area.width.saturating_sub(1), 1);
+        let row_rect = Rect::new(area.x, y, area.width.saturating_sub(2), 1);
         let selected = idx == state.active_doc_idx;
         let hovered = !selected && state.hover.is_hovered(row_rect);
 
@@ -83,7 +85,7 @@ fn render_docs_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
 
         let marker = if selected { "▸ " } else { "  " };
         let star = if summary.starred { "★ " } else { "" };
-        let label = truncate_width(&format!("{marker}{star}{}", summary.title), text_w.max(1));
+        let label = truncate_width(&format!("{marker}{star}{}", summary.title), text_w);
         let pad = text_w.saturating_sub(UnicodeWidthStr::width(label.as_str()));
         buf.set_stringn(
             area.x,
@@ -95,7 +97,7 @@ fn render_docs_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         state.hitmap.push(row_rect, HitTarget::DocRow(idx));
     }
 
-    let track = Rect::new(area.right().saturating_sub(1), list_y, 1, list_h);
+    let track = Rect::new(track_x, list_y, 1, list_h);
     let geom = ScrollbarGeom::new(track, state.docs.len(), viewport, state.docs_scroll);
     render_hairline_scrollbar(
         buf,
@@ -203,8 +205,10 @@ pub fn render_right_comments(buf: &mut Buffer, area: Rect, state: &mut TuiState)
     let viewport = usize::from(body_h);
     state.metrics.comments_viewport_rows = viewport;
 
+    // Leave a 1-col empty gutter between the hairline scrollbar and the outer frame right `│`.
     let inner_x = area.x.saturating_add(1);
-    let inner_w = usize::from(area.width.saturating_sub(3)).max(6);
+    let track_x = area.right().saturating_sub(2);
+    let inner_w = usize::from(area.width.saturating_sub(4)).max(6);
 
     if state.comments.is_empty() {
         buf.set_stringn(
@@ -302,7 +306,7 @@ pub fn render_right_comments(buf: &mut Buffer, area: Rect, state: &mut TuiState)
         .enumerate()
     {
         let y = body_y.saturating_add(row_offset as u16);
-        let row_rect = Rect::new(area.x, y, area.width.saturating_sub(1), 1);
+        let row_rect = Rect::new(area.x, y, area.width.saturating_sub(2), 1);
         let is_selected =
             line.comment_idx == state.active_comment_idx && state.focus == FocusPane::Comments;
 
@@ -375,7 +379,7 @@ pub fn render_right_comments(buf: &mut Buffer, area: Rect, state: &mut TuiState)
         }
     }
 
-    let track = Rect::new(area.right().saturating_sub(1), body_y, 1, body_h);
+    let track = Rect::new(track_x, body_y, 1, body_h);
     let geom = ScrollbarGeom::new(track, lines.len(), viewport, state.comments_scroll);
     render_hairline_scrollbar(
         buf,

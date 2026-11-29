@@ -36,6 +36,39 @@ impl RenderedLine {
     }
 }
 
+/// Renders an editorial Markdown heading with zero raw `#` prefix clutter:
+/// - H1: `primary_bold` + subtle `───` hairline rule underneath
+/// - H2: `accent` bold tint + blank breathing line above
+/// - H3–H6: `primary_bold` + blank breathing line above
+///
+/// Returns the line index in `out` where the heading text itself begins (for Outline jump).
+pub(crate) fn render_heading_lines(
+    level: u8,
+    heading_text: &str,
+    max_w: usize,
+    palette: &EditorialPalette,
+    out: &mut Vec<RenderedLine>,
+) -> usize {
+    if !out.is_empty() && out.last().is_some_and(|l| !l.segments.is_empty()) {
+        out.push(RenderedLine::empty());
+    }
+    let line_idx = out.len();
+    let h_style = match level {
+        1 => palette.primary_bold(),
+        2 => palette.accent(),
+        _ => palette.primary_bold(),
+    };
+    for wrapped in wrap_plain_text(heading_text, max_w) {
+        out.push(RenderedLine::plain(wrapped, h_style));
+    }
+    if level == 1 {
+        let rule_len = UnicodeWidthStr::width(heading_text).clamp(8, max_w);
+        out.push(RenderedLine::plain("─".repeat(rule_len), palette.rule()));
+    }
+    out.push(RenderedLine::empty());
+    line_idx
+}
+
 pub(crate) fn render_table_block(
     rows: &[&str],
     max_w: usize,
@@ -387,4 +420,39 @@ pub fn wrap_plain_text(text: &str, max_w: usize) -> Vec<String> {
         lines.push(cur.trim_end().to_string());
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editorial_headings_strip_hash_prefixes_and_preserve_hierarchy() {
+        let catalog = EditorialPalette::builtin_catalog();
+        let palette = EditorialPalette::resolve("editorial-light", &catalog, true, None);
+        let mut out = Vec::new();
+
+        let h1_idx = render_heading_lines(1, "Overview & Architecture 🚀", 60, &palette, &mut out);
+        assert_eq!(h1_idx, 0);
+        assert_eq!(out[0].segments[0].text, "Overview & Architecture 🚀");
+        assert_eq!(out[0].segments[0].style, palette.primary_bold());
+        assert!(out[1].segments[0].text.chars().all(|c| c == '─'));
+
+        out.push(RenderedLine::plain("Body paragraph", palette.body()));
+
+        let h2_idx = render_heading_lines(2, "Core Components", 60, &palette, &mut out);
+        // Blank breathing line inserted above H2 after non-empty body paragraph.
+        assert!(out[h2_idx - 1].segments.is_empty());
+        assert_eq!(out[h2_idx].segments[0].text, "Core Components");
+        assert!(!out[h2_idx].segments[0].text.contains('#'));
+        assert_eq!(out[h2_idx].segments[0].style, palette.accent());
+
+        out.push(RenderedLine::plain("Details", palette.body()));
+
+        let h3_idx = render_heading_lines(3, "Safety Invariants", 60, &palette, &mut out);
+        assert!(out[h3_idx - 1].segments.is_empty());
+        assert_eq!(out[h3_idx].segments[0].text, "Safety Invariants");
+        assert!(!out[h3_idx].segments[0].text.contains('#'));
+        assert_eq!(out[h3_idx].segments[0].style, palette.primary_bold());
+    }
 }

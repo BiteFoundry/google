@@ -36,7 +36,7 @@ pub struct AccountMeta {
 
 enum ServiceBackend {
     Live {
-        api: GdocsApiClient,
+        api: Box<GdocsApiClient>,
         meta: AccountMeta,
     },
     Demo {
@@ -60,7 +60,10 @@ impl GdocsService {
         readonly: bool,
     ) -> Self {
         Self {
-            backend: ServiceBackend::Live { api, meta },
+            backend: ServiceBackend::Live {
+                api: Box::new(api),
+                meta,
+            },
             storage: Mutex::new(storage),
             readonly,
         }

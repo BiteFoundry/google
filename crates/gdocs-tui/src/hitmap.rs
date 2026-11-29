@@ -23,6 +23,8 @@ pub enum ScrollId {
 /// Interactive button / chrome hint identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ButtonId {
+    Refresh,
+    OpenInBrowser,
     ToggleComments,
     OpenThemePicker,
     OpenHelp,

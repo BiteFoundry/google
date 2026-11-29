@@ -2,7 +2,7 @@
 source: crates/gdocs-tui/tests/tui_snapshots.rs
 expression: buffer_to_text(&buf)
 ---
-╭─ gdocs ──────────────────────────────────────────────────────────────────────────────────────[Ctrl+T Theme]─[? Help]─╮
+╭─ gdocs ──────────────────────────────────────────────────────────────────────────────────── [Ctrl+T Theme] [? Help] ─╮
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │

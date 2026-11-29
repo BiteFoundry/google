@@ -77,6 +77,8 @@ pub struct GoogleHttpConfig {
     pub endpoints: GoogleEndpoints,
     /// Optional path to a corporate root CA PEM file (single or multi-certificate bundle).
     pub ca_cert_path: Option<PathBuf>,
+    /// Optional Google Cloud quota/billing project ID sent via `x-goog-user-project`.
+    pub quota_project_id: Option<String>,
     /// Per-request timeout.
     pub timeout: Duration,
     /// Maximum retries for HTTP 429 and transient 5xx responses (default `3`).
@@ -92,6 +94,7 @@ impl Default for GoogleHttpConfig {
         Self {
             endpoints: GoogleEndpoints::default(),
             ca_cert_path: None,
+            quota_project_id: None,
             timeout: Duration::from_secs(30),
             max_retries: 3,
             base_backoff_ms: 250,
@@ -384,6 +387,16 @@ impl GoogleHttpClient {
                 .request(method.clone(), url)
                 .header(AUTHORIZATION, format!("Bearer {}", token.access_token))
                 .header(USER_AGENT, &self.config.user_agent);
+
+            if let Some(proj) = self
+                .config
+                .quota_project_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                req = req.header("x-goog-user-project", proj);
+            }
 
             if let Some(payload) = body {
                 req = req.json(payload);

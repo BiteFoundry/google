@@ -7,9 +7,7 @@ use ratatui::style::Style;
 use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
-use crate::chrome::{
-    draw_rounded_frame, middle_truncate, truncate_width, FrameHeader, FrameHint, FrameTab,
-};
+use crate::chrome::{draw_rounded_frame, middle_truncate, truncate_width, FrameHeader, FrameHint};
 use crate::doc_view::render_doc_view;
 use crate::hitmap::{ButtonId, DividerId, HitTarget};
 use crate::overlays::{render_onboarding, render_overlay};
@@ -84,25 +82,12 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
         );
         render_onboarding(frame, inner, state);
     } else {
-        let title_prefix = match state.active_doc.as_ref() {
-            Some(doc) => format!("gdocs · {}", doc.title),
-            None => "gdocs".to_string(),
+        let account_tag = if state.demo_mode {
+            "demo"
+        } else {
+            state.account_label.as_str()
         };
-        let tabs: Vec<FrameTab> = state
-            .active_doc
-            .as_ref()
-            .map(|doc| {
-                doc.tabs
-                    .iter()
-                    .enumerate()
-                    .map(|(i, t)| FrameTab {
-                        index: i,
-                        label: t.title.clone(),
-                        active: i == state.active_tab_idx,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let title_prefix = format!("gdocs · {account_tag}");
 
         let comment_label = if state.comments.is_empty() {
             "[c Comments]".to_string()
@@ -110,6 +95,11 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
             format!("[c Comments ({})]", state.unresolved_comment_count())
         };
         let hints = vec![
+            FrameHint {
+                label: "[r Refresh]".to_string(),
+                button: ButtonId::Refresh,
+                active: false,
+            },
             FrameHint {
                 label: comment_label,
                 button: ButtonId::ToggleComments,
@@ -129,7 +119,7 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
 
         let header = FrameHeader {
             title_prefix: &title_prefix,
-            tabs: &tabs,
+            tabs: &[],
             hints: &hints,
         };
         let inner = draw_rounded_frame(

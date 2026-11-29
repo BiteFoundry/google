@@ -384,3 +384,69 @@ fn parses_retry_after_seconds_and_http_date() {
     let invalid = HeaderValue::from_static("not-a-delay");
     assert_eq!(parse_retry_after(Some(&invalid)), None);
 }
+
+#[tokio::test]
+async fn sends_x_goog_user_project_header_only_when_configured() {
+    let app = Router::new().route(
+        "/quota-check",
+        get(|headers: HeaderMap| async move {
+            let header_val = headers
+                .get("x-goog-user-project")
+                .and_then(|v| v.to_str().ok())
+                .map(ToOwned::to_owned);
+            Json(serde_json::json!({ "quota_project": header_val }))
+        }),
+    );
+    let base = spawn_mock(app).await;
+
+    // 1. Configured quota_project_id -> header is attached.
+    let with_proj = GoogleHttpClient::new(
+        GoogleHttpConfig {
+            endpoints: GoogleEndpoints::single_base(&base),
+            quota_project_id: Some("my-quota-proj-42".to_string()),
+            max_retries: 0,
+            ..GoogleHttpConfig::default()
+        },
+        Arc::new(StaticTokenProvider::new("tok")),
+    )
+    .unwrap();
+    let res: serde_json::Value = with_proj
+        .get_json(&format!("{base}/quota-check"))
+        .await
+        .unwrap();
+    assert_eq!(res["quota_project"], "my-quota-proj-42");
+
+    // 2. None -> header is omitted.
+    let without_proj = GoogleHttpClient::new(
+        GoogleHttpConfig {
+            endpoints: GoogleEndpoints::single_base(&base),
+            quota_project_id: None,
+            max_retries: 0,
+            ..GoogleHttpConfig::default()
+        },
+        Arc::new(StaticTokenProvider::new("tok")),
+    )
+    .unwrap();
+    let res_none: serde_json::Value = without_proj
+        .get_json(&format!("{base}/quota-check"))
+        .await
+        .unwrap();
+    assert!(res_none["quota_project"].is_null());
+
+    // 3. Blank/whitespace -> header is omitted.
+    let blank_proj = GoogleHttpClient::new(
+        GoogleHttpConfig {
+            endpoints: GoogleEndpoints::single_base(&base),
+            quota_project_id: Some("   ".to_string()),
+            max_retries: 0,
+            ..GoogleHttpConfig::default()
+        },
+        Arc::new(StaticTokenProvider::new("tok")),
+    )
+    .unwrap();
+    let res_blank: serde_json::Value = blank_proj
+        .get_json(&format!("{base}/quota-check"))
+        .await
+        .unwrap();
+    assert!(res_blank["quota_project"].is_null());
+}

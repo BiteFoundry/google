@@ -62,6 +62,38 @@ pub struct LoginArgs {
     pub ca_cert: Option<PathBuf>,
 }
 
+#[derive(Debug, Args, Default)]
+pub struct DoctorArgs {
+    /// Perform a live Google Drive API probe against the configured account.
+    #[arg(long)]
+    pub probe: bool,
+}
+
+const ADC_QUOTA_HINT: &str = "gcloud auth application-default set-quota-project <PROJECT_ID>";
+
+fn resolve_effective_quota_project(profile: &AccountProfile) -> Option<String> {
+    if let Some(proj) = profile
+        .quota_project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(proj.to_string());
+    }
+    if profile.auth_mode == AuthMode::Adc {
+        let adc_path = profile.adc_path.as_deref().map(PathBuf::from);
+        if let Ok(adc) = load_adc_credentials(adc_path.as_deref()) {
+            return adc
+                .quota_project_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+        }
+    }
+    None
+}
+
 /// Prints a `serde_json::Value` as pretty JSON.
 pub fn print_json(value: &Value) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(value)?);
@@ -87,8 +119,10 @@ pub fn build_service(ctx: &GlobalContext, force_readonly: bool) -> Result<Arc<Gd
     })?;
 
     let ca_cert_path = profile.ca_cert_path.as_deref().map(PathBuf::from);
+    let quota_project_id = resolve_effective_quota_project(&profile);
     let http_cfg = GoogleHttpConfig {
         ca_cert_path: ca_cert_path.clone(),
+        quota_project_id,
         ..GoogleHttpConfig::default()
     };
     let reqwest_client = build_reqwest_client(http_cfg.timeout, ca_cert_path.as_ref())?;
@@ -137,7 +171,7 @@ pub async fn run_login(ctx: &GlobalContext, args: LoginArgs) -> Result<()> {
     let http = build_reqwest_client(Duration::from_secs(30), args.ca_cert.as_ref())?;
     let store = KeyringTokenStore::new(&config_dir);
 
-    let (auth_mode, token, email, client_id, client_secret, sa_path, adc_path) =
+    let (auth_mode, token, email, client_id, client_secret, sa_path, adc_path, quota_project_id) =
         if let Some(sa) = args.service_account {
             let key = load_service_account_key(&sa)?;
             let tok = exchange_service_account_token(&http, None, &key, &scopes).await?;
@@ -149,10 +183,17 @@ pub async fn run_login(ctx: &GlobalContext, args: LoginArgs) -> Result<()> {
                 None,
                 Some(sa.display().to_string()),
                 None,
+                None,
             )
         } else if args.adc {
             let adc = load_adc_credentials(args.adc_path.as_deref())?;
             let tok = exchange_adc_token(&http, GOOGLE_TOKEN_URL, &adc).await?;
+            let quota_project = adc
+                .quota_project_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
             (
                 AuthMode::Adc,
                 tok,
@@ -161,6 +202,7 @@ pub async fn run_login(ctx: &GlobalContext, args: LoginArgs) -> Result<()> {
                 None,
                 None,
                 args.adc_path.map(|p| p.display().to_string()),
+                quota_project,
             )
         } else {
             let cid = args
@@ -211,6 +253,7 @@ pub async fn run_login(ctx: &GlobalContext, args: LoginArgs) -> Result<()> {
                 args.client_secret,
                 None,
                 None,
+                None,
             )
         };
 
@@ -228,6 +271,7 @@ pub async fn run_login(ctx: &GlobalContext, args: LoginArgs) -> Result<()> {
         client_secret,
         service_account_path: sa_path,
         adc_path,
+        quota_project_id: quota_project_id.clone(),
         ca_cert_path: args.ca_cert.map(|p| p.display().to_string()),
         email: email.clone(),
         granted_scopes: granted_scopes.clone(),
@@ -243,16 +287,26 @@ pub async fn run_login(ctx: &GlobalContext, args: LoginArgs) -> Result<()> {
             "auth_mode": auth_mode.as_str(),
             "readonly": args.readonly,
             "email": email,
+            "quota_project_id": quota_project_id,
             "token_backend": format!("{backend:?}"),
             "granted_scopes": granted_scopes,
         }))?;
     } else {
+        let qp_suffix = quota_project_id
+            .as_deref()
+            .map(|p| format!(", quota_project={p}"))
+            .unwrap_or_default();
         println!(
-            "Logged in account '{account}' via {} (readonly={}, scopes={}).",
+            "Logged in account '{account}' via {} (readonly={}, scopes={}{qp_suffix}).",
             auth_mode.as_str(),
             args.readonly,
             granted_scopes.len()
         );
+        if auth_mode == AuthMode::Adc && quota_project_id.is_none() {
+            eprintln!(
+                "Hint: ADC has no quota_project_id. If Google APIs return 403, run:\n  {ADC_QUOTA_HINT}"
+            );
+        }
     }
     Ok(())
 }
@@ -275,12 +329,14 @@ pub fn run_whoami(ctx: &GlobalContext) -> Result<()> {
     let store = KeyringTokenStore::new(&config_dir);
     let token = store.load(account).ok().flatten();
 
+    let quota_project_id = profile_opt.and_then(resolve_effective_quota_project);
     let payload = json!({
         "account": account,
         "configured": profile_opt.is_some(),
         "auth_mode": profile_opt.map(|p| p.auth_mode.as_str()),
         "readonly": profile_opt.is_some_and(|p| p.readonly),
         "email": profile_opt.and_then(|p| p.email.clone()),
+        "quota_project_id": quota_project_id,
         "has_token": token.is_some(),
         "token_expired_soon": token.as_ref().map(|t| t.is_expired_soon(60)),
         "granted_scopes": profile_opt.map(|p| p.granted_scopes.clone()).unwrap_or_default(),
@@ -298,6 +354,9 @@ pub fn run_whoami(ctx: &GlobalContext) -> Result<()> {
             if let Some(email) = &p.email {
                 println!("Email: {email}");
             }
+            if let Some(qp) = resolve_effective_quota_project(p) {
+                println!("Quota project: {qp}");
+            }
             println!(
                 "Token stored: {}",
                 if token.is_some() { "yes" } else { "no" }
@@ -314,7 +373,7 @@ pub fn run_whoami(ctx: &GlobalContext) -> Result<()> {
     Ok(())
 }
 
-pub fn run_doctor(ctx: &GlobalContext) -> Result<()> {
+pub async fn run_doctor(ctx: &GlobalContext, args: DoctorArgs) -> Result<()> {
     let config_dir = resolve_config_dir()?;
     let config = GoogleConfig::load(&config_dir)?;
     let (account, profile_opt) = config.resolve_account(ctx.account.as_deref())?;
@@ -330,17 +389,47 @@ pub fn run_doctor(ctx: &GlobalContext) -> Result<()> {
         None
     };
 
+    let auth_mode = profile_opt.map(|p| p.auth_mode);
+    let quota_project_id = profile_opt.and_then(resolve_effective_quota_project);
+    let missing_adc_quota_project = auth_mode == Some(AuthMode::Adc) && quota_project_id.is_none();
+    let adc_hint = missing_adc_quota_project.then_some(ADC_QUOTA_HINT);
+
+    let probe_result = if args.probe {
+        match build_service(ctx, true) {
+            Ok(svc) => match svc.list_docs(None, false, None, 1).await {
+                Ok(docs) => Some(json!({
+                    "ok": true,
+                    "sample_docs": docs.len(),
+                })),
+                Err(err) => Some(json!({
+                    "ok": false,
+                    "error": err.to_string(),
+                })),
+            },
+            Err(err) => Some(json!({
+                "ok": false,
+                "error": err.to_string(),
+            })),
+        }
+    } else {
+        None
+    };
+
     let report = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "config_dir": config_dir.display().to_string(),
         "active_account": account,
         "account_configured": profile_opt.is_some(),
+        "auth_mode": auth_mode.map(AuthMode::as_str),
+        "quota_project_id": quota_project_id,
+        "adc_quota_project_hint": adc_hint,
         "has_token": has_token,
         "cache_db_path": db_path.display().to_string(),
         "cache_db_exists": db_path.exists(),
         "cache_schema_version": db_status.as_ref().map(|(v, _)| *v),
         "cache_journal_mode": db_status.as_ref().map(|(_, m)| m.as_str()),
         "demo_mode": ctx.demo,
+        "probe": probe_result,
     });
 
     if ctx.json {
@@ -355,6 +444,18 @@ pub fn run_doctor(ctx: &GlobalContext) -> Result<()> {
         profile_opt.is_some(),
         has_token
     );
+    if let Some(mode) = auth_mode {
+        println!("  Auth mode: {mode}");
+    }
+    if let Some(qp) = quota_project_id.as_deref() {
+        println!("  Quota project: {qp} (x-goog-user-project)");
+    } else if missing_adc_quota_project {
+        println!("  Quota project: (not set)");
+        println!(
+            "  Hint: ADC requests without a quota project may fail with 403 PERMISSION_DENIED."
+        );
+        println!("        Run: {ADC_QUOTA_HINT}");
+    }
     println!(
         "  Cache DB: {} (exists={})",
         db_path.display(),
@@ -362,6 +463,18 @@ pub fn run_doctor(ctx: &GlobalContext) -> Result<()> {
     );
     if let Some((ver, mode)) = db_status {
         println!("  SQLite: schema v{ver}, journal_mode={mode}");
+    }
+    if let Some(probe) = probe_result {
+        if probe["ok"].as_bool() == Some(true) {
+            let n = probe["sample_docs"].as_u64().unwrap_or(0);
+            println!("  API probe: ok (reachable, sample_docs={n})");
+        } else {
+            let err_msg = probe["error"].as_str().unwrap_or("unknown error");
+            println!("  API probe: FAILED — {err_msg}");
+            if missing_adc_quota_project {
+                println!("  Fix: {ADC_QUOTA_HINT}");
+            }
+        }
     }
     Ok(())
 }

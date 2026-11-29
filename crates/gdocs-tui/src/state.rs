@@ -78,6 +78,7 @@ impl FocusPane {
 /// Command palette action identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteCommand {
+    Refresh,
     ToggleComments,
     OpenThemePicker,
     OpenSearch,
@@ -99,6 +100,11 @@ pub struct CommandEntry {
 
 /// Built-in commands surfaced by the `Ctrl+K` Command Palette.
 pub const PALETTE_COMMANDS: &[CommandEntry] = &[
+    CommandEntry {
+        id: PaletteCommand::Refresh,
+        label: "Refresh documents from Google Drive",
+        shortcut: "r",
+    },
     CommandEntry {
         id: PaletteCommand::OpenSearch,
         label: "Search documents (local FTS5 / CJK)",
@@ -248,6 +254,8 @@ pub struct TuiState {
     pub pending_open_url: Option<String>,
     /// Pending live document load `(doc_id, optional_tab_id)` handled by `runner.rs`.
     pub pending_doc_load: Option<(String, Option<String>)>,
+    /// Pending full refresh from Google Drive (or demo reload) handled by `runner.rs`.
+    pub pending_refresh: bool,
     /// Pending live search query handled by `runner.rs`.
     pub pending_search_query: Option<String>,
     /// Pending confirmed theme ID to persist to `config.toml`.
@@ -356,6 +364,7 @@ impl TuiState {
             pending_osc52: None,
             pending_open_url: None,
             pending_doc_load: None,
+            pending_refresh: false,
             pending_search_query: None,
             pending_theme_save: None,
             demo_workspace: None,

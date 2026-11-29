@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use bitefoundry_theme::{discover_app_themes, probe_terminal_brightness, DEFAULT_OSC11_TIMEOUT};
 use bitefoundry_tui_mouse::{write_disable_mouse, write_enable_mouse_any};
-use crossterm::event::{self, Event, MouseEventKind};
+use crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, MouseEventKind};
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
@@ -41,6 +41,7 @@ impl TerminalGuard {
         enable_raw_mode()?;
         let mut stdout = io::stdout();
         stdout.execute(EnterAlternateScreen)?;
+        stdout.execute(EnableMouseCapture)?;
         write_enable_mouse_any(&mut stdout)?;
         Ok(Self)
     }
@@ -55,6 +56,7 @@ impl Drop for TerminalGuard {
 fn restore_terminal_best_effort() {
     let mut stdout = io::stdout();
     let _ = write_disable_mouse(&mut stdout);
+    let _ = stdout.execute(DisableMouseCapture);
     let _ = stdout.execute(LeaveAlternateScreen);
     let _ = stdout.flush();
     let _ = disable_raw_mode();
@@ -106,25 +108,29 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
             .status()
             .map(|s| s.account)
             .unwrap_or_else(|_| saved_cfg.active_account.clone());
-        let docs = svc
-            .list_docs(None, false, None, 50)
-            .await
-            .unwrap_or_default();
-        let (active_doc, comments) = if let Some(first) = docs.first() {
+        let (docs, initial_toast) = match svc.list_docs(None, false, None, 50).await {
+            Ok(docs) => (docs, None),
+            Err(err) => (Vec::new(), Some(format!("Sync failed: {err}"))),
+        };
+        let (active_doc, comments, doc_toast) = if let Some(first) = docs.first() {
             let opts = ParseOptions {
                 full: true,
                 ..ParseOptions::default()
             };
-            let detail = svc.get_doc(&first.doc_id, &opts).await.ok();
-            let cmts = svc
-                .list_comments(&first.doc_id, false)
-                .await
-                .unwrap_or_default();
-            (detail, cmts)
+            match svc.get_doc(&first.doc_id, &opts).await {
+                Ok(detail) => {
+                    let cmts = svc
+                        .list_comments(&first.doc_id, false)
+                        .await
+                        .unwrap_or_default();
+                    (Some(detail), cmts, None)
+                }
+                Err(err) => (None, Vec::new(), Some(format!("Load failed: {err}"))),
+            }
         } else {
-            (None, Vec::new())
+            (None, Vec::new(), None)
         };
-        TuiState::new_live(
+        let mut live = TuiState::new_live(
             account_label,
             docs,
             active_doc,
@@ -132,7 +138,9 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
             &effective_theme,
             catalog,
             probed_brightness,
-        )
+        );
+        live.toast = initial_toast.or(doc_toast);
+        live
     } else {
         TuiState::new_onboarding(&effective_theme, probed_brightness)
     };
@@ -175,6 +183,59 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
                     let _ = cfg.save(dir);
                 }
             }
+        }
+        if state.pending_refresh {
+            state.pending_refresh = false;
+            if state.demo_mode {
+                state.load_demo_workspace();
+                state.toast = Some(format!("Refreshed {} docs", state.docs.len()));
+            } else if let Some(svc) = service.as_ref() {
+                let prev_doc_id = state.active_doc.as_ref().map(|d| d.doc_id.clone());
+                let prev_tab_id = state.active_doc.as_ref().map(|d| d.tab_id.clone());
+                match svc.list_docs(None, false, None, 50).await {
+                    Ok(docs) => {
+                        let count = docs.len();
+                        let next_idx = prev_doc_id
+                            .as_deref()
+                            .and_then(|id| docs.iter().position(|d| d.doc_id == id))
+                            .unwrap_or(0);
+                        let (active_doc, comments) = if let Some(target) = docs.get(next_idx) {
+                            let same_doc = prev_doc_id.as_deref() == Some(target.doc_id.as_str());
+                            let opts = ParseOptions {
+                                tab: if same_doc { prev_tab_id } else { None },
+                                full: true,
+                                ..ParseOptions::default()
+                            };
+                            let detail = svc.get_doc(&target.doc_id, &opts).await.ok();
+                            let cmts = svc
+                                .list_comments(&target.doc_id, false)
+                                .await
+                                .unwrap_or_default();
+                            (detail, cmts)
+                        } else {
+                            (None, Vec::new())
+                        };
+                        state.docs = docs;
+                        state.active_doc_idx = next_idx;
+                        state.active_tab_idx = active_doc
+                            .as_ref()
+                            .and_then(|d| d.tabs.iter().position(|t| t.tab_id == d.tab_id))
+                            .unwrap_or(0);
+                        state.active_doc = active_doc;
+                        state.comments = comments;
+                        state.active_section_idx = 0;
+                        state.active_comment_idx = 0;
+                        state.comments_scroll = 0;
+                        state.clamp_scrolls();
+                        state.toast = Some(format!("Refreshed {count} docs"));
+                    }
+                    Err(err) => {
+                        state.toast = Some(format!("Sync failed: {err}"));
+                    }
+                }
+            }
+            dirty = true;
+            continue;
         }
         if let Some((doc_id, tab_id)) = state.pending_doc_load.take() {
             if let Some(svc) = service.as_ref() {
@@ -282,11 +343,13 @@ fn apply_outcome(out: crate::action::ActionOutcome, dirty: &mut bool) {
     }
     if let Some(enabled) = out.toggle_mouse_capture {
         let mut stdout = io::stdout();
-        let _ = if enabled {
-            write_enable_mouse_any(&mut stdout)
+        if enabled {
+            let _ = stdout.execute(EnableMouseCapture);
+            let _ = write_enable_mouse_any(&mut stdout);
         } else {
-            write_disable_mouse(&mut stdout)
-        };
+            let _ = write_disable_mouse(&mut stdout);
+            let _ = stdout.execute(DisableMouseCapture);
+        }
     }
     if let Some(text) = out.copied_text {
         if let Ok(mut cb) = arboard::Clipboard::new() {

@@ -1071,12 +1071,14 @@ dependencies = [
  "anyhow",
  "bitefoundry-runtime",
  "clap",
+ "dirs",
  "gdocs-core",
  "gdocs-tui",
  "google-core",
  "open",
  "reqwest",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 
@@ -1087,6 +1089,7 @@ dependencies = [
  "axum",
  "bitefoundry-runtime",
  "google-core",
+ "percent-encoding",
  "rand 0.8.8",
  "reqwest",
  "serde",

@@ -16,7 +16,7 @@ use gdocs_core::{
 use google_core::mcp::{run_stdio, McpServerConfig, DEFAULT_MAX_OUTPUT_CHARS};
 use serde_json::json;
 
-use crate::auth_cmd::{build_service, print_json, GlobalContext};
+use crate::auth_cmd::{build_service, build_service_or_public, print_json, GlobalContext};
 
 #[derive(Debug, Args)]
 pub struct GetArgs {
@@ -207,7 +207,7 @@ pub struct UpdateArgs {
 }
 
 pub async fn run_get(ctx: &GlobalContext, args: GetArgs) -> Result<()> {
-    let service = build_service(ctx, false)?;
+    let service = build_service_or_public(ctx, false)?;
     let doc = service
         .get_doc(
             &args.doc,
@@ -236,7 +236,7 @@ pub async fn run_get(ctx: &GlobalContext, args: GetArgs) -> Result<()> {
 }
 
 pub async fn run_sections(ctx: &GlobalContext, args: SectionsArgs) -> Result<()> {
-    let service = build_service(ctx, false)?;
+    let service = build_service_or_public(ctx, false)?;
     let sections = service
         .list_sections(&args.doc, args.tab.as_deref())
         .await?;
@@ -282,7 +282,7 @@ pub async fn run_list(ctx: &GlobalContext, args: ListArgs) -> Result<()> {
 }
 
 pub async fn run_search(ctx: &GlobalContext, args: SearchArgs) -> Result<()> {
-    let service = build_service(ctx, false)?;
+    let service = build_service_or_public(ctx, false)?;
     let hits = service
         .search_docs(&args.query, args.remote, args.limit)
         .await?;
@@ -425,7 +425,7 @@ pub async fn run_serve(ctx: &GlobalContext, args: ServeArgs) -> Result<()> {
 
 pub async fn run_mcp(ctx: &GlobalContext, args: McpArgs) -> Result<()> {
     let read_only = ctx.read_only || args.read_only;
-    let service = build_service(ctx, read_only)?;
+    let service = build_service_or_public(ctx, read_only)?;
     let handler = GdocsMcpHandler::new(service);
     let mut cfg = McpServerConfig::new("gdocs", env!("CARGO_PKG_VERSION"), read_only);
     cfg.max_output_chars = args.max_output_chars;

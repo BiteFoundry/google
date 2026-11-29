@@ -1,11 +1,12 @@
 //! Authentication, profile diagnostics, and [`GdocsService`] construction for `gdocs-cli`
 //! (`login`, `whoami`, `doctor`).
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Args;
 use gdocs_core::{AccountMeta, GdocsApiClient, GdocsService};
 use google_core::auth::{
@@ -26,6 +27,7 @@ use serde_json::{json, Value};
 pub struct GlobalContext {
     pub account: Option<String>,
     pub demo: bool,
+    pub public: bool,
     pub theme: Option<String>,
     pub json: bool,
     pub read_only: bool,
@@ -36,7 +38,10 @@ pub struct LoginArgs {
     /// Authenticate via BYO OAuth 2.0 PKCE in the browser.
     #[arg(long)]
     pub oauth: bool,
-    /// OAuth 2.0 client ID (required for --oauth).
+    /// Path to Google Cloud Console `client_secret_*.json`, or "auto" to pick the newest in Downloads.
+    #[arg(long, value_name = "PATH_OR_AUTO")]
+    pub oauth_file: Option<String>,
+    /// OAuth 2.0 client ID (required for --oauth unless --oauth-file is used).
     #[arg(long)]
     pub client_id: Option<String>,
     /// Optional OAuth 2.0 client secret.
@@ -100,23 +105,55 @@ pub fn print_json(value: &Value) -> Result<()> {
     Ok(())
 }
 
-/// Builds a [`GdocsService`] for either offline `--demo` mode or the active live account.
+/// Builds a zero-login read-only [`GdocsService`] backed by Google Docs' public export endpoint
+/// and the local `"public"` SQLite cache database.
+pub fn build_public_service() -> Result<Arc<GdocsService>> {
+    let config_dir = resolve_config_dir()?;
+    let db_path = account_cache_db_path(&config_dir, "public")?;
+    let storage = GoogleStorage::open(&db_path)?;
+    Ok(Arc::new(GdocsService::new_public(storage)))
+}
+
+/// Builds a [`GdocsService`] for `--demo`, `--public`, or the active live account.
 pub fn build_service(ctx: &GlobalContext, force_readonly: bool) -> Result<Arc<GdocsService>> {
+    build_service_inner(ctx, force_readonly, false)
+}
+
+/// Builds a [`GdocsService`], automatically falling back to zero-login public export mode
+/// when no account profile is configured (or when `--public` is set).
+pub fn build_service_or_public(
+    ctx: &GlobalContext,
+    force_readonly: bool,
+) -> Result<Arc<GdocsService>> {
+    build_service_inner(ctx, force_readonly, true)
+}
+
+fn build_service_inner(
+    ctx: &GlobalContext,
+    force_readonly: bool,
+    allow_public_fallback: bool,
+) -> Result<Arc<GdocsService>> {
     if ctx.demo {
         return Ok(Arc::new(GdocsService::new_demo(
             ctx.read_only || force_readonly,
         )?));
     }
+    if ctx.public {
+        return build_public_service();
+    }
 
     let config_dir = resolve_config_dir()?;
     let config = GoogleConfig::load(&config_dir)?;
     let (account_name, profile_opt) = config.resolve_account(ctx.account.as_deref())?;
-    let profile = profile_opt.cloned().ok_or_else(|| {
-        anyhow::anyhow!(
-            "Account '{}' is not configured. Run `gdocs login --adc` or `gdocs login --oauth --client-id <ID>`, or try `gdocs --demo`.",
+    let Some(profile) = profile_opt.cloned() else {
+        if allow_public_fallback && ctx.account.is_none() {
+            return build_public_service();
+        }
+        anyhow::bail!(
+            "Account '{}' is not configured. Read public links with `gdocs <shared-doc-url>`, sign in with `gdocs login --oauth-file auto` or `gdocs login --adc`, or try `gdocs --demo`.",
             account_name
-        )
-    })?;
+        );
+    };
 
     let ca_cert_path = profile.ca_cert_path.as_deref().map(PathBuf::from);
     let quota_project_id = resolve_effective_quota_project(&profile);
@@ -205,22 +242,13 @@ pub async fn run_login(ctx: &GlobalContext, args: LoginArgs) -> Result<()> {
                 quota_project,
             )
         } else {
-            let cid = args
-                .client_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "Pass `--oauth --client-id <ID>`, `--adc`, or `--service-account <PATH>`"
-                    )
-                })?;
+            let (cid, csec) = resolve_oauth_client_credentials(&args)?;
             let pkce = generate_pkce();
             let state = generate_oauth_state();
             let listener = LoopbackListener::bind().await?;
             let redirect_uri = listener.redirect_uri().to_string();
             let auth_url = build_authorization_url(&OAuthStartParams {
-                client_id: cid,
+                client_id: &cid,
                 redirect_uri: &redirect_uri,
                 scopes: &scopes,
                 state: &state,
@@ -238,8 +266,8 @@ pub async fn run_login(ctx: &GlobalContext, args: LoginArgs) -> Result<()> {
             let tok = exchange_authorization_code(
                 &http,
                 GOOGLE_TOKEN_URL,
-                cid,
-                args.client_secret.as_deref(),
+                &cid,
+                csec.as_deref(),
                 &cb.code,
                 &pkce.verifier,
                 &redirect_uri,
@@ -249,8 +277,8 @@ pub async fn run_login(ctx: &GlobalContext, args: LoginArgs) -> Result<()> {
                 AuthMode::OAuth,
                 tok,
                 None,
-                Some(cid.to_string()),
-                args.client_secret,
+                Some(cid),
+                csec,
                 None,
                 None,
                 None,
@@ -322,6 +350,16 @@ pub fn run_whoami(ctx: &GlobalContext) -> Result<()> {
         println!("Cached docs: {}", status.cached_docs_count);
         return Ok(());
     }
+    if ctx.public {
+        let svc = build_public_service()?;
+        let status = svc.status()?;
+        if ctx.json {
+            return print_json(&json!(status));
+        }
+        println!("Account: public (zero-login public shared-link mode)");
+        println!("Cached docs: {}", status.cached_docs_count);
+        return Ok(());
+    }
 
     let config_dir = resolve_config_dir()?;
     let config = GoogleConfig::load(&config_dir)?;
@@ -366,7 +404,7 @@ pub fn run_whoami(ctx: &GlobalContext) -> Result<()> {
         None => {
             println!("Not logged in (active account: '{account}').");
             println!(
-                "Run `gdocs login --adc`, `gdocs login --oauth --client-id <ID>`, or `gdocs --demo`."
+                "Read public links with `gdocs <shared-doc-url>`, sign in with `gdocs login --oauth-file auto` or `gdocs login --adc`, or try `gdocs --demo`."
             );
         }
     }
@@ -477,4 +515,167 @@ pub async fn run_doctor(ctx: &GlobalContext, args: DoctorArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn resolve_oauth_client_credentials(args: &LoginArgs) -> Result<(String, Option<String>)> {
+    if let Some(raw_spec) = args.oauth_file.as_deref() {
+        let spec = raw_spec.trim();
+        let path = if spec.eq_ignore_ascii_case("auto") {
+            let dl_dir = dirs::download_dir().ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Could not locate Downloads directory. Pass an explicit path: `gdocs login --oauth-file <client_secret.json>`"
+                )
+            })?;
+            discover_latest_oauth_file_in_dir(&dl_dir)?
+        } else if !spec.is_empty() {
+            PathBuf::from(spec)
+        } else {
+            anyhow::bail!("--oauth-file requires a path to client_secret.json or \"auto\"");
+        };
+
+        eprintln!("Using OAuth client file: {}", path.display());
+        let raw = fs::read_to_string(&path)
+            .with_context(|| format!("failed to read OAuth client file {}", path.display()))?;
+        let (cid, file_secret) = parse_oauth_client_json(&raw)?;
+        let secret = args
+            .client_secret
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or(file_secret);
+        return Ok((cid, secret));
+    }
+
+    let cid = args
+        .client_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "Pass `--oauth-file <client_secret.json|auto>`, `--oauth --client-id <ID>`, `--adc`, or `--service-account <PATH>`"
+            )
+        })?;
+    let secret = args
+        .client_secret
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    Ok((cid.to_string(), secret))
+}
+
+pub(crate) fn parse_oauth_client_json(raw: &str) -> Result<(String, Option<String>)> {
+    let root: Value = serde_json::from_str(raw).context(
+        "OAuth client file is not valid JSON (expected Google Cloud Console client_secret_*.json)",
+    )?;
+    let section = root
+        .get("installed")
+        .or_else(|| root.get("web"))
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "OAuth client JSON must contain an \"installed\" or \"web\" credentials object"
+            )
+        })?;
+    let client_id = section
+        .get("client_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("OAuth client JSON is missing a non-empty \"client_id\""))?
+        .to_string();
+    let client_secret = section
+        .get("client_secret")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    Ok((client_id, client_secret))
+}
+
+pub(crate) fn discover_latest_oauth_file_in_dir(dir: &Path) -> Result<PathBuf> {
+    let entries = fs::read_dir(dir)
+        .with_context(|| format!("failed to scan {} for client_secret_*.json", dir.display()))?;
+
+    let mut best: Option<(SystemTime, String, PathBuf)> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let lower = name.to_ascii_lowercase();
+        if !lower.starts_with("client_secret_") || !lower.ends_with(".json") {
+            continue;
+        }
+        let mtime = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        let replace = match &best {
+            None => true,
+            Some((best_time, best_name, _)) => (mtime, &lower) > (*best_time, best_name),
+        };
+        if replace {
+            best = Some((mtime, lower, path));
+        }
+    }
+
+    best.map(|(_, _, path)| path).ok_or_else(|| {
+        anyhow::anyhow!(
+            "No client_secret_*.json found in {}. Download your Desktop OAuth JSON from Google Cloud Console or pass `--oauth-file <PATH>`.",
+            dir.display()
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_google_cloud_installed_and_web_oauth_json() {
+        let installed = r#"{
+            "installed": {
+                "client_id": "123456-abc.apps.googleusercontent.com",
+                "project_id": "my-proj",
+                "client_secret": "GOCSPX-secret-value",
+                "redirect_uris": ["http://localhost"]
+            }
+        }"#;
+        let (cid, csec) = parse_oauth_client_json(installed).unwrap();
+        assert_eq!(cid, "123456-abc.apps.googleusercontent.com");
+        assert_eq!(csec.as_deref(), Some("GOCSPX-secret-value"));
+
+        let web = r#"{
+            "web": {
+                "client_id": "999999-web.apps.googleusercontent.com"
+            }
+        }"#;
+        let (web_id, web_sec) = parse_oauth_client_json(web).unwrap();
+        assert_eq!(web_id, "999999-web.apps.googleusercontent.com");
+        assert_eq!(web_sec, None);
+
+        assert!(parse_oauth_client_json("{}").is_err());
+        assert!(parse_oauth_client_json("not-json").is_err());
+    }
+
+    #[test]
+    fn discovers_newest_client_secret_json_in_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let older = tmp.path().join("client_secret_111.json");
+        let newer = tmp.path().join("client_secret_222.json");
+        let unrelated = tmp.path().join("other.json");
+
+        fs::write(&unrelated, "{}").unwrap();
+        fs::write(&older, r#"{"installed":{"client_id":"old"}}"#).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(&newer, r#"{"installed":{"client_id":"new"}}"#).unwrap();
+
+        let found = discover_latest_oauth_file_in_dir(tmp.path()).unwrap();
+        assert_eq!(found, newer);
+    }
 }

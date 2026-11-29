@@ -19,7 +19,7 @@
 
 | Pillar | Capabilities |
 | :--- | :--- |
-| **4-Mode Google Auth** | Authenticate via **BYO OAuth 2.0 PKCE** (`--oauth`), **Read-Only Docs/Drive scopes** (`--readonly`), **gcloud Application Default Credentials** (`--adc`), or **Service Account JSON key** (`--service-account`). Tokens are stored in the OS keyring with `0600` encrypted-dir fallback; corporate root CAs are supported via `--ca-cert`. |
+| **Zero-Login Shared Links & 4-Mode Auth** | Open any public Google Doc ("Anyone with the link can view") immediately with **`gdocs "<SHARED_URL>"`** (TUI, CLI Markdown/JSON, and MCP — zero login required!), or sign in via **OAuth JSON auto-discovery** (`--oauth-file auto` / `<client_secret.json>`), **BYO OAuth 2.0 PKCE** (`--oauth`), **Read-Only scopes** (`--readonly`), **gcloud ADC** (`--adc`), or **Service Account JSON** (`--service-account`). Tokens live in the OS keyring with `0600` fallback; corporate root CAs are supported via `--ca-cert`. |
 | **RTT-Style Editorial TUI** | Calm 4-step contrast ladder (`bitefoundry-theme`) with **pre-raw-mode OSC 11 terminal brightness auto-detection** (`editorial-auto`, `editorial-light`, `editorial-dark`, and **16 live-preview presets** via `Ctrl+T`), single rounded hairline frame with border-embedded tabs & hints, transparent hairline scrollbars, full mouse support (**drag text selection + OSC 52 / clipboard copy**, **`Alt+M`** mouse capture toggle, 450ms multi-click, draggable pane dividers with double-click reset, scrollbar thumb dragging, inline clickable links), and **Korean 2-beolsik IME** command-key normalization (`ㅂ→q`, `ㅊ→c`). |
 | **UTF-16 Safe Editing Engine** | Reads multi-tab Google Docs as clean Markdown (compact by default at 8,000 chars) and performs surgical section replacement (`--section`), unique plain-text find/replace (`--find`/`--replace`, strictly enforcing `match_count == 1`), and appends using exact UTF-16 code-unit offsets, optimistic `revisionId` locks, and `--dry-run` unified diffs. |
 | **4-in-1 Agent & Local Interface** | Offline **SQLite WAL + FTS5** cache (with 1–2 char Korean/CJK `LIKE` fallback), scriptable `--json` CLI with direct URL shortcut (`gdocs <url-or-id> -j`), hardened **local HTTP JSON API** (`gdocs serve`, default `127.0.0.1:8794`), and **stdio MCP server** (`gdocs mcp`, **10 typed tools** with `--read-only` guard). |
@@ -32,12 +32,18 @@
 # 1. Install the native prebuilt binary (Windows / macOS / Linux — x64 & arm64)
 npm i -g @bitefoundry/gdocs
 
-# 2. Try the full offline editorial TUI & CLI immediately (no Google credentials required)
+# 2. Read any public shared Google Doc immediately — ZERO login required!
+#    Opens directly in the editorial TUI in a terminal, or prints Markdown when piped / JSON with -j
+gdocs "https://docs.google.com/document/d/<PUBLIC_DOC_ID>/edit"
+gdocs "https://docs.google.com/document/d/<PUBLIC_DOC_ID>/edit" -j
+
+# 3. Or explore the built-in offline demo workspace
 gdocs --demo
 gdocs --demo list -j
 
-# 3. Or authenticate with your Google Workspace account
-gdocs login --adc
+# 4. Sign in for private docs, Drive listing, comments & editing
+gdocs login --oauth-file auto          # auto-finds newest client_secret_*.json in Downloads
+# or: gdocs login --adc
 gdocs
 ```
 
@@ -51,14 +57,20 @@ cargo install --git https://github.com/BiteFoundry/google gdocs-cli --locked
 
 ## Authentication Modes
 
-`gdocs` supports four authentication configurations, with multi-account profile switching via `--account <NAME>`:
+Public shared Google Docs ("Anyone with the link can view") work **out of the box with zero login** across `gdocs <url>`, `gdocs get`, `gdocs sections`, and `gdocs mcp` (pass `--public` to force public export even when signed in).
+
+For private documents, Drive listing, comments, and edits, `gdocs` supports four authentication configurations with multi-account profile switching via `--account <NAME>`:
 
 ```bash
-# 1. BYO OAuth 2.0 PKCE (browser loopback callback)
+# 1. Google Cloud Console OAuth Desktop JSON (auto-discovers newest client_secret_*.json in Downloads)
+gdocs login --oauth-file auto
+gdocs login --oauth-file /path/to/client_secret_xxx.json
+
+#    Or pass client ID/secret explicitly (BYO OAuth 2.0 PKCE)
 gdocs login --oauth --client-id "<OAUTH_CLIENT_ID>" [--client-secret "<SECRET>"]
 
 # 2. Read-only scopes (restricts token grant to Docs & Drive read-only)
-gdocs login --oauth --client-id "<OAUTH_CLIENT_ID>" --readonly
+gdocs login --oauth-file auto --readonly
 # or enforce read-only at runtime across CLI, HTTP API, and MCP:
 gdocs --read-only list -j
 
@@ -80,11 +92,13 @@ gdocs doctor -j
 
 ## CLI Reference
 
-Every command supports `-j` / `--json`, `--account <NAME>`, `--demo`, and `--read-only`.
+Every command supports `-j` / `--json`, `--account <NAME>`, `--public`, `--demo`, and `--read-only`.
 
 ```bash
-# Direct URL / ID shortcut (reads compact Markdown; add -j for JSON)
+# Direct URL / ID shortcut (opens editorial TUI on a TTY, prints Markdown when piped, or JSON with -j)
+gdocs "https://docs.google.com/document/d/<DOC_ID>/edit?tab=t.0"
 gdocs "https://docs.google.com/document/d/<DOC_ID>/edit?tab=t.0" -j
+gdocs --public "https://docs.google.com/document/d/<PUBLIC_DOC_ID>/edit" --tui
 
 # Read document or isolate a single tab / heading section
 gdocs get <DOC_URL_OR_ID> [--tab <TAB>] [--section "<HEADING>"] [--full] [--max-chars 8000]

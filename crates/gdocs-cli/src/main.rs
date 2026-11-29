@@ -7,11 +7,16 @@
 mod auth_cmd;
 mod commands;
 
+use std::io::IsTerminal;
+
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use gdocs_core::DEFAULT_COMPACT_CHARS;
+use gdocs_core::{ParseOptions, DEFAULT_COMPACT_CHARS};
 
-use crate::auth_cmd::{run_doctor, run_login, run_whoami, DoctorArgs, GlobalContext, LoginArgs};
+use crate::auth_cmd::{
+    build_service, build_service_or_public, run_doctor, run_login, run_whoami, DoctorArgs,
+    GlobalContext, LoginArgs,
+};
 use crate::commands::{
     run_append, run_comments, run_create, run_edit, run_get, run_list, run_mcp, run_search,
     run_sections, run_serve, run_update, AppendArgs, CommentsCommand, CreateArgs, EditArgs,
@@ -34,6 +39,10 @@ struct Cli {
     #[arg(long, global = true)]
     demo: bool,
 
+    /// Force zero-login public shared-link export (ignores configured accounts).
+    #[arg(long, global = true)]
+    public: bool,
+
     /// Preferred TUI theme name (e.g. editorial-auto, editorial-light, editorial-dark).
     #[arg(long, global = true)]
     theme: Option<String>,
@@ -46,7 +55,11 @@ struct Cli {
     #[arg(long, global = true)]
     read_only: bool,
 
-    /// Shortcut: pass a Google Docs URL or ID directly (`gdocs <url-or-id> -j`).
+    /// Force opening a direct document URL/ID in the interactive editorial TUI.
+    #[arg(long)]
+    tui: bool,
+
+    /// Shortcut: pass a Google Docs URL or ID directly (`gdocs <url-or-id>` or `gdocs <url> -j`).
     #[arg(value_name = "DOC_URL_OR_ID")]
     target: Option<String>,
 
@@ -95,6 +108,7 @@ async fn main() -> Result<()> {
     let ctx = GlobalContext {
         account: cli.account,
         demo: cli.demo,
+        public: cli.public,
         theme: cli.theme,
         json: cli.json,
         read_only: cli.read_only,
@@ -120,6 +134,26 @@ async fn main() -> Result<()> {
     }
 
     if let Some(target) = cli.target {
+        if !ctx.json && (cli.tui || std::io::stdout().is_terminal()) {
+            let service = build_service_or_public(&ctx, false)?;
+            let initial_doc = service
+                .get_doc(
+                    &target,
+                    &ParseOptions {
+                        full: true,
+                        ..ParseOptions::default()
+                    },
+                )
+                .await?;
+            let launch = gdocs_tui::TuiLaunchConfig {
+                demo: ctx.demo,
+                account: ctx.account,
+                theme: ctx.theme,
+                read_only: ctx.read_only,
+                initial_doc: Some(initial_doc),
+            };
+            return gdocs_tui::run_tui(launch, Some(service)).await;
+        }
         return run_get(
             &ctx,
             GetArgs {
@@ -133,16 +167,17 @@ async fn main() -> Result<()> {
         .await;
     }
 
-    let service = if ctx.demo {
-        Some(crate::auth_cmd::build_service(&ctx, false)?)
+    let service = if ctx.demo || ctx.public {
+        Some(build_service(&ctx, false)?)
     } else {
-        crate::auth_cmd::build_service(&ctx, false).ok()
+        build_service(&ctx, false).ok()
     };
     let launch = gdocs_tui::TuiLaunchConfig {
         demo: ctx.demo,
         account: ctx.account,
         theme: ctx.theme,
         read_only: ctx.read_only,
+        initial_doc: None,
     };
     gdocs_tui::run_tui(launch, service).await
 }
@@ -262,6 +297,27 @@ mod tests {
         assert!(matches!(
             doc_probe.command,
             Some(Command::Doctor(DoctorArgs { probe: true }))
+        ));
+
+        let public_tui = Cli::try_parse_from([
+            "gdocs",
+            "--public",
+            "--tui",
+            "https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit",
+        ])
+        .unwrap();
+        assert!(public_tui.public);
+        assert!(public_tui.tui);
+        assert!(public_tui.command.is_none());
+        assert!(public_tui.target.is_some());
+
+        let oauth_file = Cli::try_parse_from(["gdocs", "login", "--oauth-file", "auto"]).unwrap();
+        assert!(matches!(
+            oauth_file.command,
+            Some(Command::Login(LoginArgs {
+                oauth_file: Some(ref s),
+                ..
+            })) if s == "auto"
         ));
     }
 }

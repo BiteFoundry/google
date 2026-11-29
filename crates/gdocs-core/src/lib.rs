@@ -21,8 +21,10 @@ pub mod edit;
 pub mod mcp;
 pub mod models;
 pub mod parser;
+pub mod public_export;
 pub mod serve;
 pub mod sync;
+mod sync_cache;
 
 pub use api::{GdocsApiClient, GOOGLE_DOC_MIME};
 pub use demo::{
@@ -42,6 +44,7 @@ pub use parser::{
     extract_tabs, find_unique_section_index, parse_raw_document, parse_raw_tab, select_tab,
     utf16_len, ExtractedTab, ParseOptions, ParsedTab, PlainTextUtf16Map, DEFAULT_COMPACT_CHARS,
 };
+pub use public_export::{fetch_public_doc, parse_exported_markdown, DEFAULT_DOCS_WEB_BASE_URL};
 pub use serve::{
     build_router, build_router_with, resolve_serve_auth, run_server, HealthResponse,
     RouterSecurity, ServeAuth, ServeOptions, DEFAULT_SERVE_BIND, DEFAULT_SERVE_PORT,

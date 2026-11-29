@@ -20,7 +20,7 @@ pub fn render_onboarding(frame: &mut Frame, inner: Rect, state: &mut TuiState) {
 
     let col_w = inner.width.saturating_sub(6).min(68);
     let x = inner.x + inner.width.saturating_sub(col_w) / 2;
-    let content_h: u16 = 15;
+    let content_h: u16 = 18;
     let y = inner.y + inner.height.saturating_sub(content_h) / 2;
 
     let buf = frame.buffer_mut();
@@ -50,13 +50,13 @@ pub fn render_onboarding(frame: &mut Frame, inner: Rect, state: &mut TuiState) {
     put(
         buf,
         &mut row,
-        "No Google Workspace account is signed in yet. Try the full offline",
+        "No Google Workspace account is signed in yet. Open any public link",
         p.body(),
     );
     put(
         buf,
         &mut row,
-        "demo workspace right now, or authenticate with one command below:",
+        "with zero login, try the offline demo, or sign in below:",
         p.body(),
     );
     row = row.saturating_add(1);
@@ -80,19 +80,33 @@ pub fn render_onboarding(frame: &mut Frame, inner: Rect, state: &mut TuiState) {
     put(
         buf,
         &mut row,
-        "Connect your Google account:",
+        "Zero-Login Public Shared Link:",
         p.primary_bold(),
     );
     put(
         buf,
         &mut row,
-        "  1. gcloud ADC       gdocs login --adc",
+        "  gdocs \"https://docs.google.com/document/d/<DOC_ID>/edit\"",
+        p.body(),
+    );
+    row = row.saturating_add(1);
+
+    put(
+        buf,
+        &mut row,
+        "Connect your Google account (private docs & editing):",
+        p.primary_bold(),
+    );
+    put(
+        buf,
+        &mut row,
+        "  1. OAuth JSON       gdocs login --oauth-file auto",
         p.body(),
     );
     put(
         buf,
         &mut row,
-        "  2. OAuth PKCE       gdocs login --oauth --client-id <CLIENT_ID>",
+        "  2. gcloud ADC       gdocs login --adc",
         p.body(),
     );
     put(

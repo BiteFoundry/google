@@ -2,13 +2,10 @@
 //! and local SQLite cache ([`google_core::GoogleStorage`]) with FTS5 + Korean/CJK `LIKE` search.
 
 use std::sync::Mutex;
+use std::time::Duration;
 
-use google_core::{
-    parse_google_resource, CachedDocSnapshot, CachedDriveFile, GoogleError, GoogleResourceKind,
-    GoogleStorage, Result,
-};
+use google_core::{parse_google_resource, GoogleError, GoogleResourceKind, GoogleStorage, Result};
 use serde_json::Value;
-use time::OffsetDateTime;
 
 use crate::api::{GdocsApiClient, GOOGLE_DOC_MIME};
 use crate::demo::DemoWorkspace;
@@ -20,6 +17,13 @@ use crate::models::{
     DocSummary, EditResult, GdocsStatus,
 };
 use crate::parser::{parse_raw_document, parse_raw_tab, ParseOptions};
+use crate::public_export::{
+    fetch_public_doc_raw, parse_exported_markdown, DEFAULT_DOCS_WEB_BASE_URL,
+};
+use crate::sync_cache::{
+    cache_doc_detail, cache_doc_summaries, cache_parsed_tab, list_cached_public_docs,
+    split_resource_id,
+};
 
 /// Account metadata attached to a live [`GdocsService`].
 #[derive(Debug, Clone)]
@@ -41,6 +45,10 @@ enum ServiceBackend {
     },
     Demo {
         workspace: DemoWorkspace,
+    },
+    PublicOnly {
+        client: reqwest::Client,
+        web_base_url: String,
     },
 }
 
@@ -81,6 +89,31 @@ impl GdocsService {
         })
     }
 
+    /// Creates a zero-login read-only [`GdocsService`] backed by Google Docs' public Markdown export.
+    pub fn new_public(storage: GoogleStorage) -> Self {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        Self::new_public_with_base(storage, client, DEFAULT_DOCS_WEB_BASE_URL)
+    }
+
+    /// Creates a zero-login read-only [`GdocsService`] targeting a custom web base URL (e.g. local mock server).
+    pub fn new_public_with_base(
+        storage: GoogleStorage,
+        client: reqwest::Client,
+        web_base_url: impl Into<String>,
+    ) -> Self {
+        Self {
+            backend: ServiceBackend::PublicOnly {
+                client,
+                web_base_url: web_base_url.into(),
+            },
+            storage: Mutex::new(storage),
+            readonly: true,
+        }
+    }
+
     /// Returns `true` when write operations are disabled for this service instance.
     pub fn is_readonly(&self) -> bool {
         self.readonly
@@ -89,6 +122,11 @@ impl GdocsService {
     /// Returns `true` when operating in offline `--demo` mode.
     pub fn is_demo(&self) -> bool {
         matches!(self.backend, ServiceBackend::Demo { .. })
+    }
+
+    /// Returns `true` when operating in zero-login public shared-link mode.
+    pub fn is_public(&self) -> bool {
+        matches!(self.backend, ServiceBackend::PublicOnly { .. })
     }
 
     /// Resolves a Google Docs URL or raw ID into `(doc_id, optional_tab_from_url)`.
@@ -114,6 +152,37 @@ impl GdocsService {
             effective_opts.tab = url_tab;
         }
 
+        if let ServiceBackend::PublicOnly {
+            client,
+            web_base_url,
+        } = &self.backend
+        {
+            let fetched =
+                fetch_public_doc_raw(client, web_base_url, &doc_id, effective_opts.tab.as_deref())
+                    .await?;
+            let full_opts = ParseOptions {
+                tab: effective_opts.tab.clone(),
+                section: None,
+                full: true,
+                max_chars: effective_opts.max_chars,
+            };
+            let full_detail = parse_exported_markdown(
+                &doc_id,
+                effective_opts.tab.as_deref(),
+                &fetched.title,
+                &fetched.raw_markdown,
+                &full_opts,
+            )?;
+            self.cache_doc_detail(&full_detail)?;
+            return parse_exported_markdown(
+                &doc_id,
+                effective_opts.tab.as_deref(),
+                &fetched.title,
+                &fetched.raw_markdown,
+                &effective_opts,
+            );
+        }
+
         let raw = self.fetch_raw_document(&doc_id).await?;
         let full_parsed = parse_raw_tab(&raw, effective_opts.tab.as_deref())?;
         let detail = parse_raw_document(&raw, &effective_opts)?;
@@ -126,13 +195,26 @@ impl GdocsService {
     pub async fn list_sections(&self, target: &str, tab: Option<&str>) -> Result<Vec<DocSection>> {
         let (doc_id, url_tab) = self.resolve_target(target)?;
         let selected_tab = tab.or(url_tab.as_deref());
+        if self.is_public() {
+            let detail = self
+                .get_doc(
+                    target,
+                    &ParseOptions {
+                        tab: selected_tab.map(str::to_string),
+                        full: true,
+                        ..ParseOptions::default()
+                    },
+                )
+                .await?;
+            return Ok(detail.sections);
+        }
         let raw = self.fetch_raw_document(&doc_id).await?;
         let parsed = parse_raw_tab(&raw, selected_tab)?;
         self.cache_parsed_tab(&parsed)?;
         Ok(parsed.sections)
     }
 
-    /// Lists Google Docs from Drive (or demo workspace) and caches file metadata locally.
+    /// Lists Google Docs from Drive (or demo workspace / local public cache) and caches file metadata locally.
     pub async fn list_docs(
         &self,
         folder_id: Option<&str>,
@@ -146,6 +228,9 @@ impl GdocsService {
                     .await?
             }
             ServiceBackend::Demo { workspace } => workspace.list_docs(query, limit),
+            ServiceBackend::PublicOnly { .. } => {
+                return self.list_cached_public_docs(query, limit);
+            }
         };
         self.cache_doc_summaries(&docs)?;
         Ok(docs)
@@ -177,6 +262,8 @@ impl GdocsService {
                         .map_or_else(String::new, |m| format!("Modified: {m}")),
                     source: if self.is_demo() {
                         "demo".to_string()
+                    } else if self.is_public() {
+                        "public_cache".to_string()
                     } else {
                         "remote_drive".to_string()
                     },
@@ -218,16 +305,18 @@ impl GdocsService {
         match &self.backend {
             ServiceBackend::Live { api, .. } => api.list_comments(&doc_id, unresolved_only).await,
             ServiceBackend::Demo { workspace } => workspace.list_comments(&doc_id, unresolved_only),
+            ServiceBackend::PublicOnly { .. } => Ok(Vec::new()),
         }
     }
 
-    /// Adds a comment to a Google Doc (blocked in `--read-only` or `--demo` mode).
+    /// Adds a comment to a Google Doc (blocked in `--read-only`, `--public`, or `--demo` mode).
     pub async fn add_comment(
         &self,
         target: &str,
         body: &str,
         quote: Option<&str>,
     ) -> Result<DocComment> {
+        self.ensure_not_public("add_comment")?;
         self.ensure_writable("add_comment")?;
         let (doc_id, _) = self.resolve_target(target)?;
         match &self.backend {
@@ -235,6 +324,7 @@ impl GdocsService {
             ServiceBackend::Demo { .. } => Err(GoogleError::InvalidInput(
                 "cannot add remote comments in offline --demo mode".to_string(),
             )),
+            ServiceBackend::PublicOnly { .. } => Err(self.public_write_error("add_comment")),
         }
     }
 
@@ -245,6 +335,7 @@ impl GdocsService {
         parent_id: Option<&str>,
         markdown: Option<&str>,
     ) -> Result<CreateDocResult> {
+        self.ensure_not_public("create_doc")?;
         self.ensure_writable("create_doc")?;
         let plan = plan_create_doc(title, parent_id, markdown)?;
         let api = self.require_live_api("create_doc")?;
@@ -311,6 +402,7 @@ impl GdocsService {
         prev_revision_id: Option<&str>,
         dry_run: bool,
     ) -> Result<EditResult> {
+        self.ensure_not_public("append_doc_markdown")?;
         if !dry_run {
             self.ensure_writable("append_doc_markdown")?;
         }
@@ -337,6 +429,7 @@ impl GdocsService {
         prev_revision_id: Option<&str>,
         dry_run: bool,
     ) -> Result<EditResult> {
+        self.ensure_not_public("replace_doc_section")?;
         if !dry_run {
             self.ensure_writable("replace_doc_section")?;
         }
@@ -363,6 +456,7 @@ impl GdocsService {
         prev_revision_id: Option<&str>,
         dry_run: bool,
     ) -> Result<EditResult> {
+        self.ensure_not_public("replace_doc_text")?;
         if !dry_run {
             self.ensure_writable("replace_doc_text")?;
         }
@@ -410,6 +504,18 @@ impl GdocsService {
                 demo_mode: true,
                 version: env!("CARGO_PKG_VERSION").to_string(),
             }),
+            ServiceBackend::PublicOnly { .. } => Ok(GdocsStatus {
+                account: "public".to_string(),
+                auth_mode: "public".to_string(),
+                authenticated: false,
+                readonly: true,
+                email: None,
+                granted_scopes: Vec::new(),
+                cached_docs_count,
+                cached_files_count,
+                demo_mode: false,
+                version: env!("CARGO_PKG_VERSION").to_string(),
+            }),
         }
     }
 
@@ -417,6 +523,23 @@ impl GdocsService {
         match &self.backend {
             ServiceBackend::Live { api, .. } => api.fetch_raw_document(doc_id).await,
             ServiceBackend::Demo { workspace } => Ok(workspace.get_raw_doc(doc_id)?.clone()),
+            ServiceBackend::PublicOnly { .. } => Err(self.public_write_error("fetch_raw_document")),
+        }
+    }
+
+    fn ensure_not_public(&self, op: &str) -> Result<()> {
+        if self.is_public() {
+            return Err(self.public_write_error(op));
+        }
+        Ok(())
+    }
+
+    fn public_write_error(&self, op: &str) -> GoogleError {
+        GoogleError::AuthRequired {
+            account: "public".to_string(),
+            hint: format!(
+                "Public shared-link export is read-only (cannot run '{op}'). Sign in with `gdocs login --oauth-file <client_secret.json>` or `gdocs login --adc`."
+            ),
         }
     }
 
@@ -436,78 +559,37 @@ impl GdocsService {
             ServiceBackend::Demo { .. } => Err(GoogleError::InvalidInput(format!(
                 "operation '{op}' cannot mutate remote Google Docs in offline --demo mode (pass dry_run=true to preview)"
             ))),
+            ServiceBackend::PublicOnly { .. } => Err(self.public_write_error(op)),
         }
+    }
+
+    fn list_cached_public_docs(
+        &self,
+        query: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<DocSummary>> {
+        let guard = self.lock_storage()?;
+        list_cached_public_docs(&guard, query, limit)
+    }
+
+    fn cache_doc_detail(&self, detail: &DocDetail) -> Result<()> {
+        let mut guard = self.lock_storage()?;
+        cache_doc_detail(&mut guard, detail)
     }
 
     fn cache_parsed_tab(&self, parsed: &crate::parser::ParsedTab) -> Result<()> {
-        let now = OffsetDateTime::now_utc().unix_timestamp();
-        let sections_json =
-            serde_json::to_string(&parsed.sections).unwrap_or_else(|_| "[]".to_string());
-        let char_count = i64::try_from(parsed.markdown.chars().count()).unwrap_or(0);
-
         let mut guard = self.lock_storage()?;
-        guard.upsert_doc_snapshot(&CachedDocSnapshot {
-            doc_id: parsed.doc_id.clone(),
-            tab_id: parsed.summary.tab_id.clone(),
-            title: parsed.title.clone(),
-            revision_id: parsed.revision_id.clone(),
-            markdown: parsed.markdown.clone(),
-            sections_json,
-            comments_json: "[]".to_string(),
-            char_count,
-            synced_at: now,
-        })?;
-        guard.upsert_drive_file(&CachedDriveFile {
-            file_id: parsed.doc_id.clone(),
-            name: parsed.title.clone(),
-            mime_type: GOOGLE_DOC_MIME.to_string(),
-            parent_id: None,
-            modified_time: None,
-            web_view_link: Some(doc_web_view_link(&parsed.doc_id, None)),
-            owners_json: "[]".to_string(),
-            starred: false,
-            trashed: false,
-            updated_at: now,
-        })?;
-        Ok(())
+        cache_parsed_tab(&mut guard, parsed)
     }
 
     fn cache_doc_summaries(&self, docs: &[DocSummary]) -> Result<()> {
-        let now = OffsetDateTime::now_utc().unix_timestamp();
         let mut guard = self.lock_storage()?;
-        for doc in docs {
-            let owners_json =
-                serde_json::to_string(&doc.owners).unwrap_or_else(|_| "[]".to_string());
-            guard.upsert_drive_file(&CachedDriveFile {
-                file_id: doc.doc_id.clone(),
-                name: doc.title.clone(),
-                mime_type: doc.mime_type.clone(),
-                parent_id: doc.parent_id.clone(),
-                modified_time: doc.modified_time.clone(),
-                web_view_link: Some(doc.web_view_link.clone()),
-                owners_json,
-                starred: doc.starred,
-                trashed: false,
-                updated_at: now,
-            })?;
-            // Ensure title is searchable via FTS even before full doc content is downloaded.
-            if guard.get_doc_snapshot(&doc.doc_id, "")?.is_none() {
-                guard.upsert_fts_entry(&doc.doc_id, "document", &doc.title, "")?;
-            }
-        }
-        Ok(())
+        cache_doc_summaries(&mut guard, docs)
     }
 
     fn lock_storage(&self) -> Result<std::sync::MutexGuard<'_, GoogleStorage>> {
         self.storage
             .lock()
             .map_err(|_| GoogleError::Config("SQLite storage mutex poisoned".to_string()))
-    }
-}
-
-fn split_resource_id(resource_id: &str) -> (String, Option<String>) {
-    match resource_id.split_once('#') {
-        Some((doc, tab)) if !tab.is_empty() => (doc.to_string(), Some(tab.to_string())),
-        _ => (resource_id.to_string(), None),
     }
 }

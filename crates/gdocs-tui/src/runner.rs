@@ -13,7 +13,7 @@ use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
 use crossterm::ExecutableCommand;
-use gdocs_core::{GdocsService, ParseOptions};
+use gdocs_core::{DocDetail, DocSummary, GdocsService, ParseOptions, GOOGLE_DOC_MIME};
 use google_core::{resolve_config_dir, GoogleConfig};
 use ratatui::backend::CrosstermBackend;
 use ratatui::buffer::Buffer;
@@ -31,6 +31,7 @@ pub struct TuiLaunchConfig {
     pub account: Option<String>,
     pub theme: Option<String>,
     pub read_only: bool,
+    pub initial_doc: Option<DocDetail>,
 }
 
 /// RAII guard guaranteeing terminal restoration on normal exit, error, or unwind.
@@ -98,7 +99,23 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
 
     // Build initial TuiState (before entering raw mode so async bootstrap errors stay readable).
     let mut state = if config.demo {
-        TuiState::new_demo(&effective_theme, probed_brightness)
+        let mut demo_state = TuiState::new_demo(&effective_theme, probed_brightness);
+        if let Some(initial) = config.initial_doc {
+            if let Some(pos) = demo_state
+                .docs
+                .iter()
+                .position(|d| d.doc_id == initial.doc_id)
+            {
+                demo_state.active_doc_idx = pos;
+            }
+            demo_state.active_tab_idx = initial
+                .tabs
+                .iter()
+                .position(|t| t.tab_id == initial.tab_id)
+                .unwrap_or(0);
+            demo_state.active_doc = Some(initial);
+        }
+        demo_state
     } else if let Some(svc) = service.as_ref() {
         let catalog = config_dir
             .as_deref()
@@ -108,28 +125,63 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
             .status()
             .map(|s| s.account)
             .unwrap_or_else(|_| saved_cfg.active_account.clone());
-        let (docs, initial_toast) = match svc.list_docs(None, false, None, 50).await {
+        let (mut docs, initial_toast) = match svc.list_docs(None, false, None, 50).await {
             Ok(docs) => (docs, None),
             Err(err) => (Vec::new(), Some(format!("Sync failed: {err}"))),
         };
-        let (active_doc, comments, doc_toast) = if let Some(first) = docs.first() {
-            let opts = ParseOptions {
-                full: true,
-                ..ParseOptions::default()
-            };
-            match svc.get_doc(&first.doc_id, &opts).await {
-                Ok(detail) => {
-                    let cmts = svc
-                        .list_comments(&first.doc_id, false)
-                        .await
-                        .unwrap_or_default();
-                    (Some(detail), cmts, None)
+        let (active_doc, active_doc_idx, active_tab_idx, comments, doc_toast) =
+            if let Some(initial) = config.initial_doc {
+                let idx = if let Some(pos) = docs.iter().position(|d| d.doc_id == initial.doc_id) {
+                    pos
+                } else {
+                    docs.insert(
+                        0,
+                        DocSummary {
+                            doc_id: initial.doc_id.clone(),
+                            title: initial.title.clone(),
+                            mime_type: GOOGLE_DOC_MIME.to_string(),
+                            modified_time: None,
+                            parent_id: None,
+                            web_view_link: initial.web_view_link.clone(),
+                            owners: Vec::new(),
+                            starred: false,
+                        },
+                    );
+                    0
+                };
+                let tab_idx = initial
+                    .tabs
+                    .iter()
+                    .position(|t| t.tab_id == initial.tab_id)
+                    .unwrap_or(0);
+                let cmts = svc
+                    .list_comments(&initial.doc_id, false)
+                    .await
+                    .unwrap_or_default();
+                (Some(initial), idx, tab_idx, cmts, None)
+            } else if let Some(first) = docs.first() {
+                let opts = ParseOptions {
+                    full: true,
+                    ..ParseOptions::default()
+                };
+                match svc.get_doc(&first.doc_id, &opts).await {
+                    Ok(detail) => {
+                        let tab_idx = detail
+                            .tabs
+                            .iter()
+                            .position(|t| t.tab_id == detail.tab_id)
+                            .unwrap_or(0);
+                        let cmts = svc
+                            .list_comments(&first.doc_id, false)
+                            .await
+                            .unwrap_or_default();
+                        (Some(detail), 0, tab_idx, cmts, None)
+                    }
+                    Err(err) => (None, 0, 0, Vec::new(), Some(format!("Load failed: {err}"))),
                 }
-                Err(err) => (None, Vec::new(), Some(format!("Load failed: {err}"))),
-            }
-        } else {
-            (None, Vec::new(), None)
-        };
+            } else {
+                (None, 0, 0, Vec::new(), None)
+            };
         let mut live = TuiState::new_live(
             account_label,
             docs,
@@ -139,6 +191,8 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
             catalog,
             probed_brightness,
         );
+        live.active_doc_idx = active_doc_idx;
+        live.active_tab_idx = active_tab_idx;
         live.toast = initial_toast.or(doc_toast);
         live
     } else {

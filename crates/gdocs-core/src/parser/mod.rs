@@ -8,9 +8,11 @@ use serde_json::Value;
 
 use crate::models::{doc_web_view_link, DocDetail, DocLink, DocSection, DocTabSummary};
 use markdown::{
-    compute_sections, join_markdown_blocks, render_paragraph, render_table,
-    truncate_markdown_boundary, RawHeading, RenderedBlock,
+    compute_sections, join_markdown_blocks, render_paragraph, render_table, RawHeading,
+    RenderedBlock,
 };
+
+pub(crate) use markdown::truncate_markdown_boundary;
 
 /// Default character budget before compact mode truncates document Markdown.
 pub const DEFAULT_COMPACT_CHARS: usize = 8_000;

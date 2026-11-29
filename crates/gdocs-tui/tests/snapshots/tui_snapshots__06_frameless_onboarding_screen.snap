@@ -10,23 +10,23 @@ expression: buffer_to_text(&buf)
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
 │                         gdocs — Google Docs in your terminal                                                         │
 │                         ────────────────────────────────────────                                                     │
 │                                                                                                                      │
-│                         No Google Workspace account is signed in yet. Try the full offline                           │
-│                         demo workspace right now, or authenticate with one command below:                            │
+│                         No Google Workspace account is signed in yet. Open any public link                           │
+│                         with zero login, try the offline demo, or sign in below:                                     │
 │                                                                                                                      │
 │                         [ Launch Interactive Demo (d) ]                                                              │
 │                                                                                                                      │
-│                         Connect your Google account:                                                                 │
-│                           1. gcloud ADC       gdocs login --adc                                                      │
-│                           2. OAuth PKCE       gdocs login --oauth --client-id <CLIENT_ID>                            │
+│                         Zero-Login Public Shared Link:                                                               │
+│                           gdocs "https://docs.google.com/document/d/<DOC_ID>/edit"                                   │
+│                                                                                                                      │
+│                         Connect your Google account (private docs & editing):                                        │
+│                           1. OAuth JSON       gdocs login --oauth-file auto                                          │
+│                           2. gcloud ADC       gdocs login --adc                                                      │
 │                           3. Service Account  gdocs login --service-account <KEY.json>                               │
 │                                                                                                                      │
 │                         Tip: Press Ctrl+T to compare all 16 themes live, or ? for help.                              │
-│                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │

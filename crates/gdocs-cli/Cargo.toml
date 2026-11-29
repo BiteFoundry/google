@@ -14,6 +14,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 bitefoundry-runtime.workspace = true
 clap.workspace = true
+dirs.workspace = true
 gdocs-core = { path = "../gdocs-core" }
 gdocs-tui = { path = "../gdocs-tui" }
 google-core = { path = "../google-core" }
@@ -21,3 +22,6 @@ open.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

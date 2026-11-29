@@ -1,0 +1,40 @@
+---
+source: crates/gdocs-tui/tests/tui_snapshots.rs
+expression: buffer_to_text(&buf)
+---
+╭─ gdocs · BiteFoundry Google Docs v0.1… · Overview & Architecture · 회의록…──[c Comments (2)]─[Ctrl+T Theme]─[? Help]─╮
+│─ Documents (4) ──────────────│  rev rev-demo-spec-42 · Overview & Architecture · 4 sections · 860 chars              │
+│▸ ★ BiteFoundry Google Docs…  │                                                                                       │
+│  ★ 2026 Q4 Product Roadmap   │  Overview & Architecture 🚀                                                           │
+│  On-Call Incident Runbook …  │  ──────────────────────────                                                           │
+│  주간 엔지니어링 회의록 (W…  │                                                                                       │
+│                              │  BiteFoundry gdocs v0.1 provides a fast terminal reader, 이모지 🚀 및 한글 UTF-16     │
+│                          ╭ Theme Picker (16) ─────────────────────────────────────────────╮P tools. See Google       │
+│                          │ / Type / to filter themes...                                   │                          │
+│                          │  Default (Terminal)       ░░ ██ ██ ██ ░░ [Term]                │                          │
+│                          │  Midnight Dark            ██ ██ ██ ██ ██ [Dark]                │                          │
+│                          │  Obsidian Dark            ██ ██ ██ ██ ██ [Dark]                │                          │
+│                          │  Daylight Light           ██ ██ ██ ██ ██ [Light]               │tatus                     │
+│                          │  Warm Paper               ██ ██ ██ ██ ██ [Light]               │─────                     │
+│─ Outline ────────────────│  Catppuccin Mocha         ██ ██ ██ ██ ██ [Dark]                │eady                      │
+│▸ Overview & Architecture │  Catppuccin Latte         ██ ██ ██ ██ ██ [Light]               │eady                      │
+│    Core Components       │  Tokyo Night              ██ ██ ██ ██ ██ [Dark]                │eady                      │
+│      Safety Invariants   │  Gruvbox Dark             ██ ██ ██ ██ ██ [Dark]                │                          │
+│    Launch Checklist      │  Gruvbox Light            ██ ██ ██ ██ ██ [Light]               │                          │
+│                          │  Nord                     ██ ██ ██ ██ ██ [Dark]                │                          │
+│                          │  Dracula                  ██ ██ ██ ██ ██ [Dark]                │                          │
+│                          │  Everforest Dark          ██ ██ ██ ██ ██ [Dark]                │                          │
+│                          │  Rosé Pine                ██ ██ ██ ██ ██ [Dark]                │lock                      │
+│                          │  Editorial Dark           ░░ ██ ██ ██ ██ [Dark]                │                          │
+│                          │▶ Editorial Light          ░░ ██ ██ ██ ██ [Light]               │                          │
+│                          │                                                                │                          │
+│                          │                                                                │                          │
+│                          │ ↑/↓ Live Preview · Enter Save · / Filter · Esc Revert          │                          │
+│                          ╰────────────────────────────────────────────────────────────────╯                          │
+│                              │                                                                                       │
+│                              │                                                                                       │
+│                              │                                                                                       │
+│                              │                                                                                       │
+│                              │                                                                                       │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ demo · theme: editorial-light                    [Alt+M] Mouse:ON  [/] Search · [Ctrl+K] Cmd · [c] Comments · [q] Quit

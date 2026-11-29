@@ -1,0 +1,444 @@
+//! Top-level RTT-style borderless editorial layout composer (`render`).
+
+use bitefoundry_tui_mouse::{divider_hit_rect, render_selection_highlight};
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Position, Rect};
+use ratatui::style::Style;
+use ratatui::Frame;
+use unicode_width::UnicodeWidthStr;
+
+use crate::chrome::{
+    draw_rounded_frame, middle_truncate, truncate_width, FrameHeader, FrameHint, FrameTab,
+};
+use crate::doc_view::render_doc_view;
+use crate::hitmap::{ButtonId, DividerId, HitTarget};
+use crate::overlays::{render_onboarding, render_overlay};
+use crate::sidebars::{render_left_sidebar, render_right_comments};
+use crate::state::{FocusPane, TuiState};
+
+const MIN_VIEWPORT_W: u16 = 40;
+const MIN_VIEWPORT_H: u16 = 10;
+const WIDE_BREAKPOINT: u16 = 76;
+const COMMENTS_WIDE_BREAKPOINT: u16 = 88;
+
+/// Renders the entire `gdocs` TUI frame into `frame`, updating `state.hitmap`,
+/// `state.link_hits`, and `state.metrics`.
+pub fn render(frame: &mut Frame, state: &mut TuiState) {
+    let area = frame.area();
+    state.hitmap.clear();
+    state.link_hits.clear();
+    state.metrics.viewport_width = area.width;
+    state.metrics.viewport_height = area.height;
+
+    // Paint canvas background only for non-transparent themes (zero fill on editorial-*).
+    let canvas_style = state.palette.canvas();
+    if canvas_style.bg.is_some() {
+        let buf = frame.buffer_mut();
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                buf[(x, y)].set_style(canvas_style);
+            }
+        }
+    }
+
+    if area.width < MIN_VIEWPORT_W || area.height < MIN_VIEWPORT_H {
+        render_too_small(frame.buffer_mut(), area, state);
+        return;
+    }
+
+    // Reserve bottom 1 row for unboxed status bar; main frame sits above it.
+    let frame_area = Rect::new(area.x, area.y, area.width, area.height.saturating_sub(1));
+    let status_area = Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1);
+
+    let hover_pos: Option<Position> = if state.hover.capture_enabled {
+        state.hover.pos
+    } else {
+        None
+    };
+
+    if state.onboarding {
+        let hints = vec![
+            FrameHint {
+                label: "[Ctrl+T Theme]".to_string(),
+                button: ButtonId::OpenThemePicker,
+                active: false,
+            },
+            FrameHint {
+                label: "[? Help]".to_string(),
+                button: ButtonId::OpenHelp,
+                active: false,
+            },
+        ];
+        let header = FrameHeader {
+            title_prefix: "gdocs",
+            tabs: &[],
+            hints: &hints,
+        };
+        let inner = draw_rounded_frame(
+            frame.buffer_mut(),
+            frame_area,
+            &header,
+            &state.palette,
+            hover_pos,
+            &mut state.hitmap,
+        );
+        render_onboarding(frame, inner, state);
+    } else {
+        let title_prefix = match state.active_doc.as_ref() {
+            Some(doc) => format!("gdocs · {}", doc.title),
+            None => "gdocs".to_string(),
+        };
+        let tabs: Vec<FrameTab> = state
+            .active_doc
+            .as_ref()
+            .map(|doc| {
+                doc.tabs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| FrameTab {
+                        index: i,
+                        label: t.title.clone(),
+                        active: i == state.active_tab_idx,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let comment_label = if state.comments.is_empty() {
+            "[c Comments]".to_string()
+        } else {
+            format!("[c Comments ({})]", state.unresolved_comment_count())
+        };
+        let hints = vec![
+            FrameHint {
+                label: comment_label,
+                button: ButtonId::ToggleComments,
+                active: state.show_comments,
+            },
+            FrameHint {
+                label: "[Ctrl+T Theme]".to_string(),
+                button: ButtonId::OpenThemePicker,
+                active: false,
+            },
+            FrameHint {
+                label: "[? Help]".to_string(),
+                button: ButtonId::OpenHelp,
+                active: false,
+            },
+        ];
+
+        let header = FrameHeader {
+            title_prefix: &title_prefix,
+            tabs: &tabs,
+            hints: &hints,
+        };
+        let inner = draw_rounded_frame(
+            frame.buffer_mut(),
+            frame_area,
+            &header,
+            &state.palette,
+            hover_pos,
+            &mut state.hitmap,
+        );
+        render_workspace_panes(frame.buffer_mut(), inner, state);
+    }
+
+    // Status bar renders AFTER doc_view so hovered link URL reflects current frame links!
+    render_status_bar(frame.buffer_mut(), status_area, state);
+
+    // Floating modal overlay (guards CJK borders and clears background hitmap).
+    render_overlay(frame, area, state);
+
+    // Final pass: drag text selection highlight overlay.
+    if let Some((pane, anchor, cursor)) = state.drag_selection.active_range() {
+        render_selection_highlight(frame.buffer_mut(), pane, anchor, cursor, Style::default());
+    }
+}
+
+fn render_too_small(buf: &mut Buffer, area: Rect, state: &TuiState) {
+    let msg = format!("gdocs: resize >= {MIN_VIEWPORT_W}x{MIN_VIEWPORT_H}");
+    let fit = truncate_width(&msg, usize::from(area.width));
+    let w = u16::try_from(UnicodeWidthStr::width(fit.as_str())).unwrap_or(0);
+    let x = area.x + area.width.saturating_sub(w) / 2;
+    let y = area.y + area.height / 2;
+    buf.set_stringn(x, y, &fit, usize::from(w), state.palette.muted());
+}
+
+fn render_workspace_panes(buf: &mut Buffer, inner: Rect, state: &mut TuiState) {
+    if inner.width < 12 || inner.height < 3 {
+        return;
+    }
+
+    let narrow = inner.width < WIDE_BREAKPOINT;
+    state.metrics.narrow_mode = narrow;
+
+    if narrow {
+        state.metrics.left_width = 0;
+        state.metrics.right_width = 0;
+        state.metrics.left_area = Rect::ZERO;
+        // Compact 1-row doc switcher strip at top of narrow viewport
+        render_narrow_strip(buf, Rect::new(inner.x, inner.y, inner.width, 1), state);
+        let body_rect = Rect::new(
+            inner.x,
+            inner.y.saturating_add(1),
+            inner.width,
+            inner.height.saturating_sub(1),
+        );
+        if state.show_comments && state.focus == FocusPane::Comments {
+            state.metrics.reader_area = Rect::ZERO;
+            render_right_comments(buf, body_rect, state);
+        } else {
+            state.metrics.comments_area = Rect::ZERO;
+            render_doc_view(buf, body_rect, state);
+        }
+        return;
+    }
+
+    // Wide borderless multi-pane layout separated by crisp 1-cell vertical hairlines `│`.
+    let show_right = state.show_comments && inner.width >= COMMENTS_WIDE_BREAKPOINT;
+
+    let default_left = ((u32::from(inner.width) * 26) / 100).clamp(22, 36) as u16;
+    let max_left = inner
+        .width
+        .saturating_sub(if show_right { 52 } else { 32 })
+        .max(18);
+    let left_w = state
+        .left_width_override
+        .unwrap_or(default_left)
+        .clamp(18, max_left);
+
+    let right_w = if show_right {
+        let default_right = ((u32::from(inner.width) * 26) / 100).clamp(24, 38) as u16;
+        let max_right = inner.width.saturating_sub(left_w + 30).max(20);
+        state
+            .right_width_override
+            .unwrap_or(default_right)
+            .clamp(20, max_right)
+    } else {
+        0
+    };
+
+    state.metrics.left_width = left_w;
+    state.metrics.right_width = right_w;
+
+    let left_rect = Rect::new(inner.x, inner.y, left_w, inner.height);
+    let div_left_x = inner.x.saturating_add(left_w);
+    let center_x = div_left_x.saturating_add(1);
+
+    let center_w = if show_right {
+        inner.width.saturating_sub(left_w + 1 + 1 + right_w)
+    } else {
+        inner.width.saturating_sub(left_w + 1)
+    };
+    let center_rect = Rect::new(center_x, inner.y, center_w, inner.height);
+
+    // Paint left sidebar
+    render_left_sidebar(buf, left_rect, state);
+
+    // Paint left vertical hairline divider `│` + generous 3-col hit rect
+    paint_vertical_divider(
+        buf,
+        div_left_x,
+        inner.y,
+        inner.height,
+        state.divider_drag.active_id() == Some(DividerId::Left),
+        state,
+    );
+    state.hitmap.push(
+        divider_hit_rect(div_left_x, inner.y, inner.height, 1),
+        HitTarget::PaneDivider(DividerId::Left),
+    );
+
+    // Paint center editorial Markdown reader
+    render_doc_view(buf, center_rect, state);
+
+    // Paint optional right vertical divider + Comments pane
+    if show_right {
+        let div_right_x = center_x.saturating_add(center_w);
+        let right_x = div_right_x.saturating_add(1);
+        let right_rect = Rect::new(right_x, inner.y, right_w, inner.height);
+
+        paint_vertical_divider(
+            buf,
+            div_right_x,
+            inner.y,
+            inner.height,
+            state.divider_drag.active_id() == Some(DividerId::Right),
+            state,
+        );
+        state.hitmap.push(
+            divider_hit_rect(div_right_x, inner.y, inner.height, 1),
+            HitTarget::PaneDivider(DividerId::Right),
+        );
+        render_right_comments(buf, right_rect, state);
+    } else {
+        state.metrics.comments_area = Rect::ZERO;
+    }
+}
+
+fn render_narrow_strip(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
+    if area.width < 12 || area.height == 0 {
+        return;
+    }
+    let doc_pos = if state.docs.is_empty() {
+        "0/0".to_string()
+    } else {
+        format!("{}/{}", state.active_doc_idx + 1, state.docs.len())
+    };
+    let sec_hint = state
+        .active_doc
+        .as_ref()
+        .and_then(|d| d.sections.get(state.active_section_idx))
+        .map(|s| format!(" · § {}", s.heading))
+        .unwrap_or_default();
+    let label = format!(" Doc {doc_pos}{sec_hint}");
+    let w = usize::from(area.width);
+    buf.set_stringn(
+        area.x,
+        area.y,
+        truncate_width(&label, w),
+        w,
+        state.palette.muted(),
+    );
+}
+
+fn paint_vertical_divider(
+    buf: &mut Buffer,
+    x: u16,
+    y_start: u16,
+    height: u16,
+    dragging: bool,
+    state: &TuiState,
+) {
+    let style = if dragging {
+        state.palette.accent()
+    } else {
+        state.palette.rule()
+    };
+    for y in y_start..y_start.saturating_add(height) {
+        if x < buf.area.right() && y < buf.area.bottom() {
+            buf[(x, y)].set_symbol("│").set_style(style);
+        }
+    }
+}
+
+fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
+    if area.width < 12 || area.height == 0 {
+        return;
+    }
+    let y = area.y;
+    let p = &state.palette;
+
+    // Right-aligned mouse toggle + widest-first responsive key hints.
+    let mouse_label = if state.hover.capture_enabled {
+        "[Alt+M] Mouse:ON"
+    } else {
+        "[Alt+M] Mouse:OFF"
+    };
+    let hint_candidates: &[&str] = if state.onboarding {
+        &[
+            "[d] Demo · [Ctrl+T] Theme · [q] Quit",
+            "[d] Demo · [q] Quit",
+            "[q] Quit",
+        ]
+    } else {
+        &[
+            "[/] Search · [Ctrl+K] Cmd · [c] Comments · [q] Quit",
+            "[/] Search · [Ctrl+K] Cmd · [q] Quit",
+            "[/] Search · [q] Quit",
+            "[q] Quit",
+        ]
+    };
+
+    let mouse_w = u16::try_from(UnicodeWidthStr::width(mouse_label)).unwrap_or(0);
+    let max_right = area.width.saturating_sub(18);
+    let chosen_hint = hint_candidates
+        .iter()
+        .copied()
+        .find(|h| {
+            let hw = u16::try_from(UnicodeWidthStr::width(*h)).unwrap_or(0);
+            hw.saturating_add(mouse_w).saturating_add(3) <= max_right
+        })
+        .unwrap_or("");
+
+    let mut right_x = area.right().saturating_sub(1);
+    if !chosen_hint.is_empty() {
+        let hw = u16::try_from(UnicodeWidthStr::width(chosen_hint)).unwrap_or(0);
+        right_x = right_x.saturating_sub(hw);
+        buf.set_stringn(right_x, y, chosen_hint, usize::from(hw), p.muted());
+        right_x = right_x.saturating_sub(2);
+    }
+
+    if right_x > area.x.saturating_add(mouse_w + 8) {
+        right_x = right_x.saturating_sub(mouse_w);
+        let mouse_rect = Rect::new(right_x, y, mouse_w, 1);
+        let m_style = if state.hover.is_hovered(mouse_rect) {
+            p.hover()
+        } else if state.hover.capture_enabled {
+            p.muted()
+        } else {
+            p.badge_warn()
+        };
+        buf.set_stringn(right_x, y, mouse_label, usize::from(mouse_w), m_style);
+        state
+            .hitmap
+            .push(mouse_rect, HitTarget::Button(ButtonId::ToggleMouse));
+    }
+
+    // Left-aligned account/demo badge + hovered link URL preview (or toast / theme ID).
+    let left_limit = right_x.saturating_sub(2);
+    if left_limit <= area.x + 2 {
+        return;
+    }
+    let avail = usize::from(left_limit.saturating_sub(area.x + 1));
+
+    let badge = if state.demo_mode {
+        "demo".to_string()
+    } else {
+        state.account_label.clone()
+    };
+
+    let status_detail = if let Some(url) = state.link_hits.hovered_url(state.hover.pos) {
+        format!(
+            "↗ {}",
+            middle_truncate(url, avail.saturating_sub(badge.len() + 6).max(10))
+        )
+    } else if let Some(toast) = state.toast.as_deref() {
+        toast.to_string()
+    } else {
+        format!("theme: {}", state.palette.resolved_id)
+    };
+
+    let mut cx = area.x.saturating_add(1);
+    let badge_style = if state.demo_mode {
+        p.badge_warn()
+    } else if state.onboarding {
+        p.muted()
+    } else {
+        p.badge_ok()
+    };
+    let bw = u16::try_from(UnicodeWidthStr::width(badge.as_str())).unwrap_or(0);
+    if cx.saturating_add(bw) < left_limit {
+        buf.set_stringn(cx, y, &badge, usize::from(bw), badge_style);
+        cx = cx.saturating_add(bw);
+    }
+    if cx.saturating_add(3) < left_limit {
+        buf.set_stringn(cx, y, " · ", 3, p.muted());
+        cx = cx.saturating_add(3);
+        let detail_budget = usize::from(left_limit.saturating_sub(cx));
+        let detail_style = if state.link_hits.hovered_url(state.hover.pos).is_some() {
+            p.link()
+        } else if state.toast.is_some() {
+            p.primary()
+        } else {
+            p.muted()
+        };
+        buf.set_stringn(
+            cx,
+            y,
+            truncate_width(&status_detail, detail_budget),
+            detail_budget,
+            detail_style,
+        );
+    }
+}

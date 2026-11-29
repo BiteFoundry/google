@@ -1,0 +1,22 @@
+[package]
+name = "gdocs-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "RTT-style editorial terminal UI for @bitefoundry/gdocs"
+
+[dependencies]
+anyhow.workspace = true
+arboard.workspace = true
+bitefoundry-theme.workspace = true
+bitefoundry-tui-mouse.workspace = true
+crossterm.workspace = true
+gdocs-core = { path = "../gdocs-core" }
+google-core = { path = "../google-core" }
+open.workspace = true
+ratatui.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+insta.workspace = true

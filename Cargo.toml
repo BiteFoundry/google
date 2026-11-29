@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/google-core", "crates/gdocs-core", "crates/gdocs-cli"]
+members = ["crates/google-core", "crates/gdocs-core", "crates/gdocs-tui", "crates/gdocs-cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,11 +10,11 @@ repository = "https://github.com/BiteFoundry/google"
 
 [workspace.dependencies]
 anyhow = "1"
-arboard = { version = "3", features = ["image-data"] }
+arboard = "3"
 axum = "0.8"
 base64 = "0.22"
 bitefoundry-runtime = { git = "https://github.com/BiteFoundry/bitefoundry-runtime", rev = "94c98e0de1d18e0829a0caa1493fad2f65a425a4" }
-bitefoundry-theme = { git = "https://github.com/BiteFoundry/bitefoundry-theme", rev = "347e244d2fa1267166b473b1e7a1024ef822d3f1" }
+bitefoundry-theme = { git = "https://github.com/BiteFoundry/bitefoundry-theme", rev = "8679713195365f45edbc564569cf1afcfd544905" }
 bitefoundry-tui-mouse = { git = "https://github.com/BiteFoundry/bitefoundry-tui-mouse", rev = "3e3f6f013028dfebc5976e28022dc35e521cd0e4" }
 clap = { version = "4", features = ["derive"] }
 crossterm = "0.28"

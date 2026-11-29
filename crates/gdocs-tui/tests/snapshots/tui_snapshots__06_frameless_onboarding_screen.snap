@@ -1,0 +1,40 @@
+---
+source: crates/gdocs-tui/tests/tui_snapshots.rs
+expression: buffer_to_text(&buf)
+---
+╭─ gdocs ──────────────────────────────────────────────────────────────────────────────────────[Ctrl+T Theme]─[? Help]─╮
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                         gdocs — Google Docs in your terminal                                                         │
+│                         ────────────────────────────────────────                                                     │
+│                                                                                                                      │
+│                         No Google Workspace account is signed in yet. Try the full offline                           │
+│                         demo workspace right now, or authenticate with one command below:                            │
+│                                                                                                                      │
+│                         [ Launch Interactive Demo (d) ]                                                              │
+│                                                                                                                      │
+│                         Connect your Google account:                                                                 │
+│                           1. gcloud ADC       gdocs login --adc                                                      │
+│                           2. OAuth PKCE       gdocs login --oauth --client-id <CLIENT_ID>                            │
+│                           3. Service Account  gdocs login --service-account <KEY.json>                               │
+│                                                                                                                      │
+│                         Tip: Press Ctrl+T to compare all 16 themes live, or ? for help.                              │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ not signed in · theme: editorial-light                          [Alt+M] Mouse:ON  [d] Demo · [Ctrl+T] Theme · [q] Quit

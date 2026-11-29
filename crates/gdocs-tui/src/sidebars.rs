@@ -1,0 +1,395 @@
+//! Borderless RTT-style left sidebar (`─ Documents ─` + `─ Outline ─`)
+//! and toggleable right sidebar (`─ Comments ─`).
+
+use bitefoundry_tui_mouse::ScrollbarGeom;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use unicode_width::UnicodeWidthStr;
+
+use crate::chrome::{render_hairline_scrollbar, render_section_header, truncate_width};
+use crate::doc_view::wrap_plain_text;
+use crate::hitmap::{HitTarget, ScrollId};
+use crate::state::{FocusPane, TuiState};
+
+/// Renders the left borderless pane (`─ Documents ─` on top + `─ Outline ─` below).
+pub fn render_left_sidebar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
+    if area.width < 8 || area.height < 4 {
+        return;
+    }
+    state.metrics.left_area = area;
+
+    // Split vertically: Documents (~42% min 5 rows) + Outline (rest).
+    let docs_h = ((u32::from(area.height) * 42) / 100)
+        .max(5)
+        .min(u32::from(area.height.saturating_sub(3))) as u16;
+    let docs_area = Rect::new(area.x, area.y, area.width, docs_h);
+    let outline_area = Rect::new(
+        area.x,
+        area.y.saturating_add(docs_h),
+        area.width,
+        area.height.saturating_sub(docs_h),
+    );
+
+    render_docs_section(buf, docs_area, state);
+    render_outline_section(buf, outline_area, state);
+}
+
+fn render_docs_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
+    if area.height < 2 {
+        return;
+    }
+    let header_rect = Rect::new(area.x, area.y, area.width, 1);
+    let title = format!("Documents ({})", state.docs.len());
+    render_section_header(
+        buf,
+        header_rect,
+        &title,
+        state.focus == FocusPane::Docs,
+        &state.palette,
+    );
+
+    let list_y = area.y.saturating_add(1);
+    let list_h = area.height.saturating_sub(1);
+    let viewport = usize::from(list_h);
+    state.metrics.docs_viewport_rows = viewport;
+    state.metrics.docs_content_len = state.docs.len();
+
+    let max_scroll = state.docs.len().saturating_sub(viewport);
+    if state.docs_scroll > max_scroll {
+        state.docs_scroll = max_scroll;
+    }
+
+    let text_w = usize::from(area.width.saturating_sub(2));
+    for (row_offset, (idx, summary)) in state
+        .docs
+        .iter()
+        .enumerate()
+        .skip(state.docs_scroll)
+        .take(viewport)
+        .enumerate()
+    {
+        let y = list_y.saturating_add(row_offset as u16);
+        let row_rect = Rect::new(area.x, y, area.width.saturating_sub(1), 1);
+        let selected = idx == state.active_doc_idx;
+        let hovered = !selected && state.hover.is_hovered(row_rect);
+
+        let style = if selected {
+            state.palette.selected()
+        } else if hovered {
+            state.palette.hover()
+        } else {
+            state.palette.body()
+        };
+
+        let marker = if selected { "▸ " } else { "  " };
+        let star = if summary.starred { "★ " } else { "" };
+        let label = truncate_width(&format!("{marker}{star}{}", summary.title), text_w.max(1));
+        let pad = text_w.saturating_sub(UnicodeWidthStr::width(label.as_str()));
+        buf.set_stringn(
+            area.x,
+            y,
+            format!("{label}{}", " ".repeat(pad)),
+            text_w,
+            style,
+        );
+        state.hitmap.push(row_rect, HitTarget::DocRow(idx));
+    }
+
+    let track = Rect::new(area.right().saturating_sub(1), list_y, 1, list_h);
+    let geom = ScrollbarGeom::new(track, state.docs.len(), viewport, state.docs_scroll);
+    render_hairline_scrollbar(
+        buf,
+        geom,
+        &state.palette,
+        state.scrollbar_drag.active_id() == Some(ScrollId::Docs),
+    );
+    if geom.is_scrollable() {
+        state.hitmap.push(
+            track,
+            HitTarget::Scrollbar {
+                id: ScrollId::Docs,
+                geom,
+            },
+        );
+    }
+}
+
+fn render_outline_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
+    if area.height < 2 {
+        return;
+    }
+    let header_rect = Rect::new(area.x, area.y, area.width, 1);
+    render_section_header(
+        buf,
+        header_rect,
+        "Outline",
+        state.focus == FocusPane::Outline,
+        &state.palette,
+    );
+
+    let list_y = area.y.saturating_add(1);
+    let list_h = usize::from(area.height.saturating_sub(1));
+    let Some(doc) = state.active_doc.as_ref() else {
+        return;
+    };
+
+    if doc.sections.is_empty() {
+        buf.set_stringn(
+            area.x.saturating_add(2),
+            list_y,
+            "No headings",
+            usize::from(area.width.saturating_sub(3)),
+            state.palette.muted(),
+        );
+        return;
+    }
+
+    let text_w = usize::from(area.width.saturating_sub(1));
+    for (row_offset, sec) in doc.sections.iter().enumerate().take(list_h) {
+        let y = list_y.saturating_add(row_offset as u16);
+        let row_rect = Rect::new(area.x, y, area.width.saturating_sub(1), 1);
+        let active = row_offset == state.active_section_idx;
+        let hovered = !active && state.hover.is_hovered(row_rect);
+
+        let indent = usize::from(sec.level.saturating_sub(1)).min(3) * 2;
+        let marker = if active { "▸ " } else { "  " };
+        let style = if active && state.focus == FocusPane::Outline {
+            state.palette.selected()
+        } else if active {
+            state.palette.primary_bold()
+        } else if hovered {
+            state.palette.hover()
+        } else if sec.level == 1 {
+            state.palette.primary()
+        } else {
+            state.palette.muted()
+        };
+
+        let raw = format!("{marker}{}{}", " ".repeat(indent), sec.heading);
+        let label = truncate_width(&raw, text_w.max(1));
+        let pad = text_w.saturating_sub(UnicodeWidthStr::width(label.as_str()));
+        buf.set_stringn(
+            area.x,
+            y,
+            format!("{label}{}", " ".repeat(pad)),
+            text_w,
+            style,
+        );
+        state
+            .hitmap
+            .push(row_rect, HitTarget::SectionRow(row_offset));
+    }
+}
+
+/// Renders the toggleable right borderless pane (`─ Comments ─`).
+pub fn render_right_comments(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
+    if area.width < 12 || area.height < 3 {
+        return;
+    }
+    state.metrics.comments_area = area;
+
+    let open_count = state.unresolved_comment_count();
+    let header_title = format!("Comments ({open_count} open)");
+    render_section_header(
+        buf,
+        Rect::new(area.x, area.y, area.width, 1),
+        &header_title,
+        state.focus == FocusPane::Comments,
+        &state.palette,
+    );
+
+    let body_y = area.y.saturating_add(1);
+    let body_h = area.height.saturating_sub(1);
+    let viewport = usize::from(body_h);
+    state.metrics.comments_viewport_rows = viewport;
+
+    let inner_x = area.x.saturating_add(1);
+    let inner_w = usize::from(area.width.saturating_sub(3)).max(6);
+
+    if state.comments.is_empty() {
+        buf.set_stringn(
+            inner_x,
+            body_y,
+            "No comments on this document.",
+            inner_w,
+            state.palette.muted(),
+        );
+        state.metrics.comments_content_len = 1;
+        return;
+    }
+
+    // Flatten comment threads into virtual lines tagged with owning comment index.
+    struct CommentLine {
+        comment_idx: usize,
+        kind: CommentLineKind,
+        text: String,
+        badge: Option<(&'static str, bool)>,
+    }
+    enum CommentLineKind {
+        Header,
+        Quote,
+        Body,
+        ReplyAuthor,
+        ReplyBody,
+        Blank,
+    }
+
+    let mut lines: Vec<CommentLine> = Vec::new();
+    for (c_idx, cmt) in state.comments.iter().enumerate() {
+        let badge = if cmt.resolved {
+            ("✓ resolved", true)
+        } else {
+            ("● open", false)
+        };
+        lines.push(CommentLine {
+            comment_idx: c_idx,
+            kind: CommentLineKind::Header,
+            text: cmt.author.clone(),
+            badge: Some(badge),
+        });
+        if let Some(quote) = cmt.quote.as_deref() {
+            for qline in wrap_plain_text(quote, inner_w.saturating_sub(2).max(4)) {
+                lines.push(CommentLine {
+                    comment_idx: c_idx,
+                    kind: CommentLineKind::Quote,
+                    text: qline,
+                    badge: None,
+                });
+            }
+        }
+        for bline in wrap_plain_text(&cmt.content, inner_w) {
+            lines.push(CommentLine {
+                comment_idx: c_idx,
+                kind: CommentLineKind::Body,
+                text: bline,
+                badge: None,
+            });
+        }
+        for reply in &cmt.replies {
+            lines.push(CommentLine {
+                comment_idx: c_idx,
+                kind: CommentLineKind::ReplyAuthor,
+                text: format!("↳ {}", reply.author),
+                badge: None,
+            });
+            for rline in wrap_plain_text(&reply.content, inner_w.saturating_sub(2).max(4)) {
+                lines.push(CommentLine {
+                    comment_idx: c_idx,
+                    kind: CommentLineKind::ReplyBody,
+                    text: rline,
+                    badge: None,
+                });
+            }
+        }
+        lines.push(CommentLine {
+            comment_idx: c_idx,
+            kind: CommentLineKind::Blank,
+            text: String::new(),
+            badge: None,
+        });
+    }
+
+    state.metrics.comments_content_len = lines.len();
+    let max_scroll = lines.len().saturating_sub(viewport);
+    if state.comments_scroll > max_scroll {
+        state.comments_scroll = max_scroll;
+    }
+
+    for (row_offset, line) in lines
+        .iter()
+        .skip(state.comments_scroll)
+        .take(viewport)
+        .enumerate()
+    {
+        let y = body_y.saturating_add(row_offset as u16);
+        let row_rect = Rect::new(area.x, y, area.width.saturating_sub(1), 1);
+        let is_selected =
+            line.comment_idx == state.active_comment_idx && state.focus == FocusPane::Comments;
+
+        match line.kind {
+            CommentLineKind::Header => {
+                let (badge_txt, resolved) = line.badge.unwrap_or(("", false));
+                let badge_w = UnicodeWidthStr::width(badge_txt);
+                let author_budget = inner_w.saturating_sub(badge_w + 1).max(4);
+                let author = truncate_width(&line.text, author_budget);
+                let author_style = if is_selected {
+                    state.palette.selected()
+                } else {
+                    state.palette.primary_bold()
+                };
+                buf.set_stringn(inner_x, y, &author, author_budget, author_style);
+                if !badge_txt.is_empty() && inner_w > badge_w {
+                    let bx = inner_x.saturating_add((inner_w - badge_w) as u16);
+                    let b_style = if resolved {
+                        state.palette.badge_ok()
+                    } else {
+                        state.palette.badge_warn()
+                    };
+                    buf.set_stringn(bx, y, badge_txt, badge_w, b_style);
+                }
+            }
+            CommentLineKind::Quote => {
+                buf.set_stringn(inner_x, y, "▎ ", 2, state.palette.quote_bar());
+                buf.set_stringn(
+                    inner_x.saturating_add(2),
+                    y,
+                    truncate_width(&line.text, inner_w.saturating_sub(2)),
+                    inner_w.saturating_sub(2),
+                    state.palette.muted(),
+                );
+            }
+            CommentLineKind::Body => {
+                buf.set_stringn(
+                    inner_x,
+                    y,
+                    truncate_width(&line.text, inner_w),
+                    inner_w,
+                    state.palette.body(),
+                );
+            }
+            CommentLineKind::ReplyAuthor => {
+                buf.set_stringn(
+                    inner_x.saturating_add(1),
+                    y,
+                    truncate_width(&line.text, inner_w.saturating_sub(1)),
+                    inner_w.saturating_sub(1),
+                    state.palette.primary(),
+                );
+            }
+            CommentLineKind::ReplyBody => {
+                buf.set_stringn(
+                    inner_x.saturating_add(2),
+                    y,
+                    truncate_width(&line.text, inner_w.saturating_sub(2)),
+                    inner_w.saturating_sub(2),
+                    state.palette.muted(),
+                );
+            }
+            CommentLineKind::Blank => {}
+        }
+
+        if !matches!(line.kind, CommentLineKind::Blank) {
+            state
+                .hitmap
+                .push(row_rect, HitTarget::CommentRow(line.comment_idx));
+        }
+    }
+
+    let track = Rect::new(area.right().saturating_sub(1), body_y, 1, body_h);
+    let geom = ScrollbarGeom::new(track, lines.len(), viewport, state.comments_scroll);
+    render_hairline_scrollbar(
+        buf,
+        geom,
+        &state.palette,
+        state.scrollbar_drag.active_id() == Some(ScrollId::Comments),
+    );
+    if geom.is_scrollable() {
+        state.hitmap.push(
+            track,
+            HitTarget::Scrollbar {
+                id: ScrollId::Comments,
+                geom,
+            },
+        );
+    }
+}

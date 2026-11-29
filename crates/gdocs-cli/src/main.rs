@@ -1,6 +1,6 @@
 //! `gdocs` binary entry point — CLI subcommands, URL shortcut (`gdocs <url-or-id> -j`),
 //! HTTP server (`gdocs serve`), MCP server (`gdocs mcp`), self-updater (`gdocs update`),
-//! and TUI entry placeholder (wired in Wave G2-2).
+//! and RTT-style editorial TUI (`gdocs`, `gdocs --demo`).
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used))]
 
@@ -133,14 +133,18 @@ async fn main() -> Result<()> {
         .await;
     }
 
-    let mode = if ctx.demo { "demo" } else { "interactive" };
-    let theme = ctx.theme.as_deref().unwrap_or("editorial-auto");
-    println!(
-        "gdocs v{} ({mode} mode, theme={theme}) — TUI launches in Wave G2-2 (`gdocs-tui`).",
-        env!("CARGO_PKG_VERSION")
-    );
-    println!("Try `gdocs --demo list`, `gdocs --demo get demo-spec-v01-bitefoundry`, `gdocs --demo serve`, or `gdocs --demo mcp`.");
-    Ok(())
+    let service = if ctx.demo {
+        Some(crate::auth_cmd::build_service(&ctx, false)?)
+    } else {
+        crate::auth_cmd::build_service(&ctx, false).ok()
+    };
+    let launch = gdocs_tui::TuiLaunchConfig {
+        demo: ctx.demo,
+        account: ctx.account,
+        theme: ctx.theme,
+        read_only: ctx.read_only,
+    };
+    gdocs_tui::run_tui(launch, service).await
 }
 
 #[cfg(test)]

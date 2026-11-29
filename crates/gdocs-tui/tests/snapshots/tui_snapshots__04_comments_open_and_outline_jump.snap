@@ -1,0 +1,28 @@
+---
+source: crates/gdocs-tui/tests/tui_snapshots.rs
+expression: buffer_to_text(&buf)
+---
+╭─ gdocs · BiteFoundry Google Docs v0.1… · Overview & Architecture · 회의록…──[c Comments (2)]─[Ctrl+T Theme]─[? Help]─╮
+│─ Documents (4) ──────────────│                                                        │─ Comments (2 open) ──────────│
+│▸ ★ BiteFoundry Google Docs…  │  ## Core Components                                    │ Alex Kim             ● open ││
+│  ★ 2026 Q4 Product Roadmap   │                                                        │ ▎ 이모지 🚀 및 한글 UTF-16  ││
+│  On-Call Incident Runbook …  │  Crate    │ Role                            │ Sta…     │ ▎ 안전 편집 엔진            ││
+│  주간 엔지니어링 회의록 (W…  │  ─────────┼─────────────────────────────────┼─────     │ UTF-16 surrogate pair 계산  ││
+│                              │  google-… │ OAuth PKCE / ADC / SQLite WAL … │ Rea…     │ 시 이모지(🚀)가 2 units인   ││
+│                              │  gdocs-c… │ Multi-tab parser, UTF-16 edit,… │ Rea…     │ 점 꼭 테스트에 포함합시다.  ││
+│                              │  gdocs-c… │ Thin binary + --demo TUI        │ Rea…    ││  ↳ Jiwon Park               ││
+│─ Outline ────────────────────│                                                       ││   네! gdocs_contract.rs에   ││
+│  Overview & Architecture 🚀  │  ### Safety Invariants                                ││   한글+이모지 경계 테스트   ││
+│    Core Components           │                                                       ││   추가 완료했습니다.        ││
+│▸     Safety Invariants       │  • UTF-16 code unit indexing (Hangul=1, Emoji=2)      ││                             ││
+│    Launch Checklist          │    ◦ Protected trailing newline at body_end - 1       ││ Minseo Lee           ● open ││
+│                              │  • Compact 모드 기본 8,000자 제한 & writeControl      ││ ▎ Compact 모드 기본 8,000자 ││
+│                              │    optimistic lock                                    ││ ▎ 제한                      ││
+│                              │                                                       ││ Please keep compact mode    ││
+│                              │  ## Launch Checklist                                  ││ default at 8,000 chars for  ││
+│                              │                                                       ││ MCP agents.                  │
+│                              │  ☑ Implement google-core foundation                   ││                              │
+│                              │  ☑ Add UTF-16 dry-run unified diff                    ││ Devon Choi       ✓ resolved  │
+│                              │  ☐ Ship Wave G2-2 rtt editorial TUI                   ││ ▎ 127.0.0.1:8794             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ demo · theme: editorial-light                    [Alt+M] Mouse:ON  [/] Search · [Ctrl+K] Cmd · [c] Comments · [q] Quit

@@ -414,6 +414,10 @@ fn scan_markdown(md: &str) -> (Vec<DocSection>, Vec<String>, Vec<DocLink>) {
         u16_pos = next_u16;
     }
 
+    if raw.is_empty() {
+        scan_plain_banner_sections(md, &mut raw);
+    }
+
     let mut sections = Vec::with_capacity(raw.len());
     let mut section_mds = Vec::with_capacity(raw.len());
     for (idx, (level, heading, b_start, u_start, body_u16)) in raw.iter().enumerate() {
@@ -437,6 +441,41 @@ fn scan_markdown(md: &str) -> (Vec<DocSection>, Vec<String>, Vec<DocLink>) {
         section_mds.push(slice);
     }
     (sections, section_mds, links)
+}
+
+/// Detects plain-text banner headings wrapped in `======` / `------` horizontal rules
+/// when a document has no Markdown `#` ATX headings (common in shared Drive `.txt` files).
+fn scan_plain_banner_sections(md: &str, out: &mut Vec<(u8, String, usize, usize, usize)>) {
+    let chunks: Vec<(&str, usize, usize, usize)> = {
+        let mut v = Vec::new();
+        let (mut bp, mut up) = (0usize, 0usize);
+        for chunk in md.split_inclusive('\n') {
+            let line = chunk.strip_suffix('\n').unwrap_or(chunk);
+            let next_u16 = up + utf16_len(chunk);
+            v.push((line, bp, up, next_u16));
+            bp += chunk.len();
+            up = next_u16;
+        }
+        v
+    };
+    let is_banner_rule = |s: &str| {
+        let t = s.trim();
+        t.len() >= 6 && (t.bytes().all(|b| b == b'=') || t.bytes().all(|b| b == b'-'))
+    };
+    let mut i = 0;
+    while i + 2 < chunks.len() {
+        let (l0, bp0, up0, _) = chunks[i];
+        let (l1, _, _, _) = chunks[i + 1];
+        let (l2, _, _, next_u16_2) = chunks[i + 2];
+        let title = l1.trim();
+        if is_banner_rule(l0) && is_banner_rule(l2) && !title.is_empty() && !is_banner_rule(title) {
+            let level = if l0.trim().starts_with('=') { 1 } else { 2 };
+            out.push((level, title.to_string(), bp0, up0, next_u16_2));
+            i += 3;
+            continue;
+        }
+        i += 1;
+    }
 }
 
 fn update_fence_state(line: &str, state: &mut Option<(char, usize)>) -> bool {

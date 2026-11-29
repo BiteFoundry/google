@@ -5,7 +5,7 @@ mod mouse;
 
 pub use mouse::handle_mouse_event;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::Position;
 
 use crate::hitmap::{ButtonId, ScrollId};
@@ -25,6 +25,12 @@ pub struct ActionOutcome {
 
 /// Processes a terminal key event, applying Korean 2-beolsik IME normalization on command mode.
 pub fn handle_key_event(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcome {
+    // On Windows (crossterm), every physical keystroke emits both `Press` and `Release`.
+    // Ignore `Release` so arrow keys, toggles (`c`, `Alt+M`), and typing never double-fire.
+    if raw_key.kind == KeyEventKind::Release {
+        return ActionOutcome::default();
+    }
+
     // Global `Alt+M` mouse capture toggle (normalized so `Alt+ㅡ` also works under Korean IME!).
     let norm_for_global = normalize_ime_key(raw_key);
     if norm_for_global.modifiers.contains(KeyModifiers::ALT)

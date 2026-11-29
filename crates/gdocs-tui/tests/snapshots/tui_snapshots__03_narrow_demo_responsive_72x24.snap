@@ -2,12 +2,12 @@
 source: crates/gdocs-tui/tests/tui_snapshots.rs
 expression: buffer_to_text(&buf)
 ---
-╭─ gdocs · demo ──────────── [c Comments (2)] [Ctrl+T Theme] [? Help] ─╮
+╭─ ▤ gdocs  ◆ Demo  ──────── [c Comments (2)] [Ctrl+T Theme] [? Help] ─╮
 │ Doc 1/4 · § Overview & Architecture 🚀                               │
-│  BiteFoundry Google Docs v0.1 설계서 🚀                              │
-│  Overview & Architecture  ·  회의록 & 결정사항                       │
-│  rev rev-demo-spec-42 · 4 sections · 860 chars · [o Open]            │
-│  ─────────────────────────────────────────────────────────────────   │
+│   DOC  BiteFoundry Google Docs v0.1 설계서 🚀                        │
+│   Overview & Architecture   회의록 & 결정사항                        │
+│  rev-demo-spec-42 · 4 sections · 860 chars · ~1 min    ↗ Open [o]    │
+│  ━━━━━━───────────────────────────────────────────────────────────   │
 │  Overview & Architecture 🚀                                        │ │
 │  ──────────────────────────                                        │ │
 │                                                                    │ │
@@ -25,4 +25,4 @@ expression: buffer_to_text(&buf)
 │                                                                      │
 │  Safety Invariants                                                   │
 ╰──────────────────────────────────────────────────────────────────────╯
- demo · theme: editorial-light  [Alt+M] Mouse:ON  [/] Search · [q] Quit
+ demo · theme: edito…  [Alt+M] Mouse:ON  / Search · Ctrl+K Cmd · q Quit

@@ -57,18 +57,21 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
     if state.onboarding {
         let hints = vec![
             FrameHint {
-                label: "[Ctrl+T Theme]".to_string(),
+                key: "Ctrl+T".to_string(),
+                label: "Theme".to_string(),
                 button: ButtonId::OpenThemePicker,
                 active: false,
             },
             FrameHint {
-                label: "[? Help]".to_string(),
+                key: "?".to_string(),
+                label: "Help".to_string(),
                 button: ButtonId::OpenHelp,
                 active: false,
             },
         ];
         let header = FrameHeader {
-            title_prefix: "gdocs",
+            title_prefix: "▤ gdocs",
+            mode_badge: None,
             tabs: &[],
             hints: &hints,
         };
@@ -82,43 +85,52 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
         );
         render_onboarding(frame, inner, state);
     } else {
-        let account_tag = if state.demo_mode {
-            "demo"
+        let (mode_label, mode_style) = if state.demo_mode {
+            (" ◆ Demo ".to_string(), state.palette.warn_pill())
+        } else if state.account_label.eq_ignore_ascii_case("public") {
+            (" ○ Public ".to_string(), state.palette.ok_pill())
         } else {
-            state.account_label.as_str()
+            (
+                format!(" ● {} ", state.account_label),
+                state.palette.brand_pill(),
+            )
         };
-        let title_prefix = format!("gdocs · {account_tag}");
 
         let comment_label = if state.comments.is_empty() {
-            "[c Comments]".to_string()
+            "Comments".to_string()
         } else {
-            format!("[c Comments ({})]", state.unresolved_comment_count())
+            format!("Comments ({})", state.unresolved_comment_count())
         };
         let hints = vec![
             FrameHint {
-                label: "[r Refresh]".to_string(),
+                key: "r".to_string(),
+                label: "Refresh".to_string(),
                 button: ButtonId::Refresh,
                 active: false,
             },
             FrameHint {
+                key: "c".to_string(),
                 label: comment_label,
                 button: ButtonId::ToggleComments,
                 active: state.show_comments,
             },
             FrameHint {
-                label: "[Ctrl+T Theme]".to_string(),
+                key: "Ctrl+T".to_string(),
+                label: "Theme".to_string(),
                 button: ButtonId::OpenThemePicker,
                 active: false,
             },
             FrameHint {
-                label: "[? Help]".to_string(),
+                key: "?".to_string(),
+                label: "Help".to_string(),
                 button: ButtonId::OpenHelp,
                 active: false,
             },
         ];
 
         let header = FrameHeader {
-            title_prefix: &title_prefix,
+            title_prefix: "▤ gdocs",
+            mode_badge: Some((mode_label.as_str(), mode_style)),
             tabs: &[],
             hints: &hints,
         };
@@ -319,43 +331,74 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     let y = area.y;
     let p = &state.palette;
 
-    // Right-aligned mouse toggle + widest-first responsive key hints.
+    // Right-aligned mouse toggle + widest-first responsive keycap-highlighted hints.
     let mouse_label = if state.hover.capture_enabled {
         "[Alt+M] Mouse:ON"
     } else {
         "[Alt+M] Mouse:OFF"
     };
-    let hint_candidates: &[&str] = if state.onboarding {
+    let hint_sets: &[&[(&str, &str)]] = if state.onboarding {
         &[
-            "[d] Demo · [Ctrl+T] Theme · [q] Quit",
-            "[d] Demo · [q] Quit",
-            "[q] Quit",
+            &[("d", "Demo"), ("Ctrl+T", "Theme"), ("q", "Quit")],
+            &[("d", "Demo"), ("q", "Quit")],
+            &[("q", "Quit")],
         ]
     } else {
         &[
-            "[/] Search · [Ctrl+K] Cmd · [c] Comments · [q] Quit",
-            "[/] Search · [Ctrl+K] Cmd · [q] Quit",
-            "[/] Search · [q] Quit",
-            "[q] Quit",
+            &[
+                ("/", "Search"),
+                ("Ctrl+K", "Cmd"),
+                ("o", "Open"),
+                ("c", "Comments"),
+                ("q", "Quit"),
+            ],
+            &[("/", "Search"), ("Ctrl+K", "Cmd"), ("q", "Quit")],
+            &[("/", "Search"), ("q", "Quit")],
+            &[("q", "Quit")],
         ]
+    };
+
+    let measure_hints = |items: &[(&str, &str)]| -> u16 {
+        let mut total = 0usize;
+        for (idx, (k, lbl)) in items.iter().enumerate() {
+            if idx > 0 {
+                total += 3; // " · "
+            }
+            total += UnicodeWidthStr::width(*k) + 1 + UnicodeWidthStr::width(*lbl);
+        }
+        u16::try_from(total).unwrap_or(0)
     };
 
     let mouse_w = u16::try_from(UnicodeWidthStr::width(mouse_label)).unwrap_or(0);
     let max_right = area.width.saturating_sub(18);
-    let chosen_hint = hint_candidates
+    let chosen_hints = hint_sets
         .iter()
         .copied()
-        .find(|h| {
-            let hw = u16::try_from(UnicodeWidthStr::width(*h)).unwrap_or(0);
+        .find(|items| {
+            let hw = measure_hints(items);
             hw.saturating_add(mouse_w).saturating_add(3) <= max_right
         })
-        .unwrap_or("");
+        .unwrap_or(&[]);
 
     let mut right_x = area.right().saturating_sub(1);
-    if !chosen_hint.is_empty() {
-        let hw = u16::try_from(UnicodeWidthStr::width(chosen_hint)).unwrap_or(0);
+    if !chosen_hints.is_empty() {
+        let hw = measure_hints(chosen_hints);
         right_x = right_x.saturating_sub(hw);
-        buf.set_stringn(right_x, y, chosen_hint, usize::from(hw), p.muted());
+        let mut hx = right_x;
+        for (idx, (k, lbl)) in chosen_hints.iter().enumerate() {
+            if idx > 0 {
+                buf.set_stringn(hx, y, " · ", 3, p.rule());
+                hx = hx.saturating_add(3);
+            }
+            let kw = u16::try_from(UnicodeWidthStr::width(*k)).unwrap_or(0);
+            buf.set_stringn(hx, y, k, usize::from(kw), p.keycap());
+            hx = hx.saturating_add(kw);
+            buf.set_stringn(hx, y, " ", 1, Style::default());
+            hx = hx.saturating_add(1);
+            let lw = u16::try_from(UnicodeWidthStr::width(*lbl)).unwrap_or(0);
+            buf.set_stringn(hx, y, lbl, usize::from(lw), p.muted());
+            hx = hx.saturating_add(lw);
+        }
         right_x = right_x.saturating_sub(2);
     }
 
@@ -365,7 +408,7 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         let m_style = if state.hover.is_hovered(mouse_rect) {
             p.hover()
         } else if state.hover.capture_enabled {
-            p.muted()
+            p.badge_ok()
         } else {
             p.badge_warn()
         };

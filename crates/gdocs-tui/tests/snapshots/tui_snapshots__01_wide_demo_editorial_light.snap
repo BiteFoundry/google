@@ -2,11 +2,11 @@
 source: crates/gdocs-tui/tests/tui_snapshots.rs
 expression: buffer_to_text(&buf)
 ---
-╭─ gdocs · demo ──────────────────────────────────────────────── [r Refresh] [c Comments (2)] [Ctrl+T Theme] [? Help] ─╮
-│─ Documents (4) ──────────────│  BiteFoundry Google Docs v0.1 설계서 🚀                                               │
-│▸ ★ BiteFoundry Google Doc…   │  Overview & Architecture  ·  회의록 & 결정사항                                        │
-│  ★ 2026 Q4 Product Roadmap   │  rev rev-demo-spec-42 · 4 sections · 860 chars · [o Open]                             │
-│  On-Call Incident Runbook…   │  ──────────────────────────────────────────────────────────────────────────────────   │
+╭─ ▤ gdocs  ◆ Demo  ──────────────────────────────────────────── [r Refresh] [c Comments (2)] [Ctrl+T Theme] [? Help] ─╮
+│─ Documents (4) ──────────────│   DOC  BiteFoundry Google Docs v0.1 설계서 🚀                                         │
+│┃ ★ BiteFoundry Google Doc…   │   Overview & Architecture   회의록 & 결정사항                                         │
+│  ★ 2026 Q4 Product Roadmap   │  rev-demo-spec-42 · 4 sections · 860 chars · ~1 min                     ↗ Open [o]    │
+│  On-Call Incident Runbook…   │  ━━━━━━────────────────────────────────────────────────────────────────────────────   │
 │  주간 엔지니어링 회의록 (…   │  Overview & Architecture 🚀                                                           │
 │                              │  ──────────────────────────                                                           │
 │                              │                                                                                       │
@@ -17,7 +17,7 @@ expression: buffer_to_text(&buf)
 │                              │  Core Components                                                                      │
 │                              │                                                                                       │
 │─ Outline ────────────────────│  Crate       │ Role                                      │ Status                     │
-│▸ Overview & Architecture 🚀  │  ────────────┼───────────────────────────────────────────┼───────                     │
+│┃ Overview & Architecture 🚀  │  ────────────┼───────────────────────────────────────────┼───────                     │
 │    Core Components           │  google-core │ OAuth PKCE / ADC / SQLite WAL / MCP       │ Ready                      │
 │      Safety Invariants       │  gdocs-core  │ Multi-tab parser, UTF-16 edit, HTTP :8794 │ Ready                      │
 │    Launch Checklist          │  gdocs-cli   │ Thin binary + --demo TUI                  │ Ready                      │
@@ -37,4 +37,4 @@ expression: buffer_to_text(&buf)
 │                              │                                                                                       │
 │                              │                                                                                       │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- demo · theme: editorial-light                    [Alt+M] Mouse:ON  [/] Search · [Ctrl+K] Cmd · [c] Comments · [q] Quit
+ demo · theme: editorial-light                   [Alt+M] Mouse:ON  / Search · Ctrl+K Cmd · o Open · c Comments · q Quit

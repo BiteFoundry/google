@@ -13,6 +13,24 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::hitmap::{ButtonId, HitMap, HitTarget};
 use crate::palette::EditorialPalette;
 
+/// Formats a non-negative integer with ASCII thousands separators (e.g. `3777` -> `"3,777"`).
+#[must_use]
+pub fn format_thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let len = digits.len();
+    if len <= 3 {
+        return digits;
+    }
+    let mut out = String::with_capacity(len + len / 3);
+    for (idx, ch) in digits.chars().enumerate() {
+        if idx > 0 && (len - idx).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// Truncates `s` to fit within `max_width` terminal display cells, appending `…` if trimmed.
 #[must_use]
 pub fn truncate_width(s: &str, max_width: usize) -> String {
@@ -137,15 +155,28 @@ pub struct FrameTab {
 /// Clickable top-right control hint embedded directly into the outer frame's top border.
 #[derive(Debug, Clone)]
 pub struct FrameHint {
+    pub key: String,
     pub label: String,
     pub button: ButtonId,
     pub active: bool,
+}
+
+impl FrameHint {
+    /// Display width of the rendered hint (`[key label]` or ` key label ` when active).
+    #[must_use]
+    pub fn display_width(&self) -> u16 {
+        let kw = UnicodeWidthStr::width(self.key.as_str());
+        let lw = UnicodeWidthStr::width(self.label.as_str());
+        // `[` + key + ` ` + label + `]`
+        u16::try_from(kw + lw + 3).unwrap_or(0)
+    }
 }
 
 /// Top-border header content embedded inside the single outer rounded frame.
 #[derive(Debug, Clone, Copy)]
 pub struct FrameHeader<'a> {
     pub title_prefix: &'a str,
+    pub mode_badge: Option<(&'a str, Style)>,
     pub tabs: &'a [FrameTab],
     pub hints: &'a [FrameHint],
 }
@@ -193,15 +224,19 @@ pub fn draw_rounded_frame(
     }
 
     // Measure right-aligned clickable hints first so left title/tabs never collide with them.
-    // Reserve 1 `─` and 1 `" "` before `╮` (`[? Help] ─╮`), plus `" "` between hints.
+    // Reserve 1 `─` and 1 `" "` before `╮`, plus `" "` between hints.
     let mut placed_hints: Vec<(&FrameHint, u16, u16)> = Vec::new();
     let mut right_cursor = x1.saturating_sub(2);
+    let badge_w = header.mode_badge.map_or(0u16, |(b, _)| {
+        u16::try_from(UnicodeWidthStr::width(b)).unwrap_or(0) + 1
+    });
     let title_min = u16::try_from(UnicodeWidthStr::width(title_prefix))
-        .unwrap_or(12)
-        .min(20);
+        .unwrap_or(10)
+        .min(18)
+        .saturating_add(badge_w);
     let min_left_reserve = x0.saturating_add(5).saturating_add(title_min).min(x1);
     for hint in hints.iter().rev() {
-        let w = u16::try_from(UnicodeWidthStr::width(hint.label.as_str())).unwrap_or(0);
+        let w = hint.display_width();
         if w == 0 {
             continue;
         }
@@ -224,14 +259,45 @@ pub fn draw_rounded_frame(
         for (hint, hx, hw) in placed_hints {
             let rect = Rect::new(hx, y0, hw, 1);
             let hovered = hover_pos.is_some_and(|p| rect.contains(p));
-            let style = if hovered {
-                palette.hover()
+            if hovered {
+                let full = format!("[{} {}]", hint.key, hint.label);
+                buf.set_stringn(hx, y0, &full, usize::from(hw), palette.brand_pill_hover());
             } else if hint.active {
-                palette.accent()
+                let full = format!(" {} {} ", hint.key, hint.label);
+                buf.set_stringn(hx, y0, &full, usize::from(hw), palette.brand_pill());
             } else {
-                palette.muted()
-            };
-            buf.set_stringn(hx, y0, &hint.label, usize::from(hw), style);
+                let kw = u16::try_from(UnicodeWidthStr::width(hint.key.as_str())).unwrap_or(0);
+                let lw = u16::try_from(UnicodeWidthStr::width(hint.label.as_str())).unwrap_or(0);
+                buf.set_stringn(hx, y0, "[", 1, palette.rule());
+                buf.set_stringn(
+                    hx.saturating_add(1),
+                    y0,
+                    &hint.key,
+                    usize::from(kw),
+                    palette.keycap(),
+                );
+                buf.set_stringn(
+                    hx.saturating_add(1).saturating_add(kw),
+                    y0,
+                    " ",
+                    1,
+                    Style::default(),
+                );
+                buf.set_stringn(
+                    hx.saturating_add(2).saturating_add(kw),
+                    y0,
+                    &hint.label,
+                    usize::from(lw),
+                    palette.body(),
+                );
+                buf.set_stringn(
+                    hx.saturating_add(2).saturating_add(kw).saturating_add(lw),
+                    y0,
+                    "]",
+                    1,
+                    palette.rule(),
+                );
+            }
             hitmap.push(rect, HitTarget::Button(hint.button));
             if hx > x0 + 1 {
                 buf[(hx.saturating_sub(1), y0)]
@@ -241,7 +307,7 @@ pub fn draw_rounded_frame(
         }
     }
 
-    // Left-aligned title + optional embedded tab pills (with breathing space after `╭─`)
+    // Left-aligned Google Docs branded title + mode pill + optional embedded tab pills
     let left_limit = right_cursor;
     let mut cx = x0.saturating_add(3);
     if cx < left_limit {
@@ -250,21 +316,24 @@ pub fn draw_rounded_frame(
             .set_style(Style::default());
         let max_title = usize::from(left_limit.saturating_sub(cx));
         let rendered_title = if tabs.len() > 1 {
-            // Leave room for tabs when multi-tab doc is open.
             let reserve = (max_title / 2).min(36);
-            truncate_width(title_prefix, max_title.saturating_sub(reserve).max(12))
+            truncate_width(title_prefix, max_title.saturating_sub(reserve).max(8))
         } else {
             truncate_width(title_prefix, max_title)
         };
         let tw = u16::try_from(UnicodeWidthStr::width(rendered_title.as_str())).unwrap_or(0);
-        buf.set_stringn(
-            cx,
-            y0,
-            &rendered_title,
-            usize::from(tw),
-            palette.primary_bold(),
-        );
+        buf.set_stringn(cx, y0, &rendered_title, usize::from(tw), palette.accent());
         cx = cx.saturating_add(tw);
+
+        if let Some((badge, badge_style)) = header.mode_badge {
+            let bw = u16::try_from(UnicodeWidthStr::width(badge)).unwrap_or(0);
+            if bw > 0 && cx.saturating_add(1).saturating_add(bw) < left_limit {
+                buf[(cx, y0)].set_symbol(" ").set_style(Style::default());
+                cx = cx.saturating_add(1);
+                buf.set_stringn(cx, y0, badge, usize::from(bw), badge_style);
+                cx = cx.saturating_add(bw);
+            }
+        }
     }
 
     if tabs.len() > 1 {
@@ -356,12 +425,13 @@ pub fn render_section_header(
         palette.rule()
     };
     let label_style = if focused {
-        palette.primary_bold()
+        palette.accent()
     } else {
         palette.muted()
     };
+    let lead_sym = if focused { "━" } else { "─" };
 
-    buf[(area.x, y)].set_symbol("─").set_style(rule);
+    buf[(area.x, y)].set_symbol(lead_sym).set_style(rule);
     buf[(area.x + 1, y)]
         .set_symbol(" ")
         .set_style(Style::default());

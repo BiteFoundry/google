@@ -2,7 +2,7 @@
 source: crates/gdocs-tui/tests/tui_snapshots.rs
 expression: buffer_to_text(&buf)
 ---
-╭─ gdocs ──────────────────────────────────────────────────────────────────────────────────── [Ctrl+T Theme] [? Help] ─╮
+╭─ ▤ gdocs ────────────────────────────────────────────────────────────────────────────────── [Ctrl+T Theme] [? Help] ─╮
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
@@ -10,8 +10,8 @@ expression: buffer_to_text(&buf)
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
-│                         gdocs — Google Docs in your terminal                                                         │
-│                         ────────────────────────────────────────                                                     │
+│                         ▤ gdocs — Google Docs in your terminal                                                       │
+│                         ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━                                                     │
 │                                                                                                                      │
 │                         No Google Workspace account is signed in yet. Open any public link                           │
 │                         with zero login, try the offline demo, or sign in below:                                     │
@@ -37,4 +37,4 @@ expression: buffer_to_text(&buf)
 │                                                                                                                      │
 │                                                                                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- not signed in · theme: editorial-light                          [Alt+M] Mouse:ON  [d] Demo · [Ctrl+T] Theme · [q] Quit
+ not signed in · theme: editorial-light                                [Alt+M] Mouse:ON  d Demo · Ctrl+T Theme · q Quit

@@ -114,6 +114,70 @@ impl EditorialPalette {
         t.no_color || t.bg_canvas == Color::Reset
     }
 
+    /// Returns `true` when this palette is one of the built-in neutral `editorial-*` presets.
+    #[must_use]
+    pub fn is_editorial_preset(&self) -> bool {
+        matches!(
+            self.resolved_id.as_str(),
+            THEME_EDITORIAL_LIGHT | THEME_EDITORIAL_DARK | "default"
+        )
+    }
+
+    /// Returns `true` when this palette targets a light terminal surface.
+    #[must_use]
+    pub fn is_light(&self) -> bool {
+        if self.resolved_id.contains("light")
+            || matches!(
+                self.resolved_id.as_str(),
+                "solarized-light" | "catppuccin-latte" | "github-light" | "rose-pine-dawn"
+            )
+        {
+            return true;
+        }
+        match self.tokens().fg_primary {
+            Color::Rgb(r, g, b) => {
+                (u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114) < 128_000
+            }
+            _ => false,
+        }
+    }
+
+    fn docs_blue_fg(&self) -> Color {
+        let t = self.tokens();
+        if !self.is_editorial_preset() {
+            return t.accent;
+        }
+        if self.is_light() {
+            Color::Rgb(26, 115, 232) // Google Docs Blue #1A73E8
+        } else {
+            Color::Rgb(102, 157, 246) // Google Docs Blue Dark #669DF6
+        }
+    }
+
+    fn docs_sub_fg(&self) -> Color {
+        let t = self.tokens();
+        if !self.is_editorial_preset() {
+            return t.info;
+        }
+        if self.is_light() {
+            Color::Rgb(0, 123, 131) // Google Workspace Teal #007B83
+        } else {
+            Color::Rgb(79, 209, 197) // Luminous Teal #4FD1C5
+        }
+    }
+
+    fn docs_warm_fg(&self) -> Color {
+        let t = self.tokens();
+        if !self.is_editorial_preset() {
+            return t.accent_soft;
+        }
+        if self.is_light() {
+            Color::Rgb(94, 53, 177) // Editorial Indigo #5E35B1
+        } else {
+            Color::Rgb(179, 157, 219) // Soft Periwinkle #B39DDB
+        }
+    }
+
     /// Base canvas style (transparent on `editorial-*` and `default`; tinted on filled themes).
     #[must_use]
     pub fn canvas(&self) -> Style {
@@ -185,23 +249,37 @@ impl EditorialPalette {
         }
     }
 
-    /// Focused frame/divider highlight style.
+    /// Focused frame/divider highlight style (Google Docs Blue on editorial presets).
     #[must_use]
     pub fn rule_focused(&self) -> Style {
         let t = self.tokens();
         if t.no_color {
             Style::default().add_modifier(Modifier::BOLD)
+        } else if self.is_editorial_preset() {
+            Style::default().fg(self.docs_blue_fg())
         } else {
             Style::default().fg(t.border_focus)
         }
     }
 
-    /// Single-row selection style (the ONLY tinted row fill on editorial themes).
+    /// Single-row selection style (soft Google Docs blue tint on editorial presets).
     #[must_use]
     pub fn selected(&self) -> Style {
         let t = self.tokens();
         if t.no_color || t.ansi16_only {
             Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+        } else if self.is_editorial_preset() {
+            if self.is_light() {
+                Style::default()
+                    .fg(Color::Rgb(23, 78, 166))
+                    .bg(Color::Rgb(232, 240, 254))
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+                    .fg(Color::Rgb(210, 227, 252))
+                    .bg(Color::Rgb(29, 45, 68))
+                    .add_modifier(Modifier::BOLD)
+            }
         } else {
             let mut style = Style::default()
                 .bg(t.bg_selected)
@@ -221,6 +299,10 @@ impl EditorialPalette {
         let t = self.tokens();
         if t.no_color || t.ansi16_only {
             Style::default().add_modifier(Modifier::UNDERLINED)
+        } else if self.is_editorial_preset() {
+            Style::default()
+                .fg(self.docs_blue_fg())
+                .add_modifier(Modifier::UNDERLINED)
         } else if t.bg_elevated != Color::Reset && t.bg_elevated != t.bg_canvas {
             Style::default().fg(t.fg_primary).bg(t.bg_elevated)
         } else {
@@ -230,16 +312,205 @@ impl EditorialPalette {
         }
     }
 
-    /// Accent highlight (focus indicator, active tab pill, primary CTA).
+    /// Primary Google Docs brand accent (bold blue on editorial presets, theme accent otherwise).
     #[must_use]
     pub fn accent(&self) -> Style {
-        self.styles.accent_bold_style()
+        let t = self.tokens();
+        if t.no_color {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else if self.is_editorial_preset() {
+            Style::default()
+                .fg(self.docs_blue_fg())
+                .add_modifier(Modifier::BOLD)
+        } else {
+            self.styles.accent_bold_style()
+        }
     }
 
-    /// Inline hyperlink style (accent + underline).
+    /// Secondary harmonic accent (Google Workspace Teal — used for H2 headings and key-value keys).
+    #[must_use]
+    pub fn sub_accent(&self) -> Style {
+        let t = self.tokens();
+        if t.no_color {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(self.docs_sub_fg())
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    /// Tertiary warm accent (Editorial Indigo — used for H3 headings, numbered lead-ins, and tags).
+    #[must_use]
+    pub fn warm_accent(&self) -> Style {
+        let t = self.tokens();
+        if t.no_color {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(self.docs_warm_fg())
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    /// Google Docs signature hairline rule (H1 underline, sticky header left accent bar).
+    #[must_use]
+    pub fn brand_rule(&self) -> Style {
+        let t = self.tokens();
+        if t.no_color {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(self.docs_blue_fg())
+        }
+    }
+
+    /// Active vertical indicator bar `┃` (Google Docs left-rail accent).
+    #[must_use]
+    pub fn active_bar(&self) -> Style {
+        let t = self.tokens();
+        if t.no_color {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(self.docs_blue_fg())
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    /// Soft Google Docs Blue pill (`[DOC]`, active tab, `[↗ Open]` CTA, signed-in account pill).
+    #[must_use]
+    pub fn brand_pill(&self) -> Style {
+        let t = self.tokens();
+        if t.no_color || t.ansi16_only {
+            Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+        } else if self.is_light() {
+            Style::default()
+                .fg(Color::Rgb(23, 78, 166))
+                .bg(Color::Rgb(232, 240, 254))
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(Color::Rgb(138, 180, 248))
+                .bg(Color::Rgb(30, 50, 82))
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    /// High-contrast Google Docs Blue CTA button hover state.
+    #[must_use]
+    pub fn brand_pill_hover(&self) -> Style {
+        let t = self.tokens();
+        if t.no_color || t.ansi16_only {
+            Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+        } else if self.is_light() {
+            Style::default()
+                .fg(Color::Rgb(255, 255, 255))
+                .bg(Color::Rgb(26, 115, 232))
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(Color::Rgb(13, 17, 23))
+                .bg(Color::Rgb(102, 157, 246))
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    /// Soft Emerald pill (`Public` zero-login badge, `[TXT]` chip).
+    #[must_use]
+    pub fn ok_pill(&self) -> Style {
+        let t = self.tokens();
+        if t.no_color || t.ansi16_only {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else if self.is_light() {
+            Style::default()
+                .fg(Color::Rgb(19, 115, 51))
+                .bg(Color::Rgb(230, 244, 234))
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(Color::Rgb(129, 201, 149))
+                .bg(Color::Rgb(22, 51, 38))
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    /// Soft Amber pill (`Demo` mode badge, attention pills).
+    #[must_use]
+    pub fn warn_pill(&self) -> Style {
+        let t = self.tokens();
+        if t.no_color || t.ansi16_only {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else if self.is_light() {
+            Style::default()
+                .fg(Color::Rgb(176, 96, 0))
+                .bg(Color::Rgb(254, 247, 224))
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(Color::Rgb(253, 214, 99))
+                .bg(Color::Rgb(58, 44, 18))
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    /// Soft Indigo pill (`[MD]` chip).
+    #[must_use]
+    pub fn indigo_pill(&self) -> Style {
+        let t = self.tokens();
+        if t.no_color || t.ansi16_only {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else if self.is_light() {
+            Style::default()
+                .fg(Color::Rgb(94, 53, 177))
+                .bg(Color::Rgb(237, 231, 246))
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(Color::Rgb(206, 147, 216))
+                .bg(Color::Rgb(42, 32, 66))
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    /// Highlighted shortcut keycap (`r`, `c`, `^T`, `/`, `q`) inside top/bottom bars.
+    #[must_use]
+    pub fn keycap(&self) -> Style {
+        let t = self.tokens();
+        if t.no_color {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(self.docs_blue_fg())
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    /// Warm Google Gold star indicator (`★`).
+    #[must_use]
+    pub fn star(&self) -> Style {
+        let t = self.tokens();
+        if t.no_color {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else if self.is_light() {
+            Style::default().fg(Color::Rgb(227, 116, 0))
+        } else {
+            Style::default().fg(Color::Rgb(253, 214, 99))
+        }
+    }
+
+    /// Inline hyperlink style (Google Docs Blue + underline on editorial presets).
     #[must_use]
     pub fn link(&self) -> Style {
-        self.styles.link_style(true)
+        let t = self.tokens();
+        if t.no_color {
+            Style::default().add_modifier(Modifier::UNDERLINED)
+        } else if self.is_editorial_preset() {
+            Style::default()
+                .fg(self.docs_blue_fg())
+                .add_modifier(Modifier::UNDERLINED)
+        } else {
+            self.styles.link_style(true)
+        }
     }
 
     /// Left bar `▎` for blockquotes and comment quoted excerpts.
@@ -248,6 +519,8 @@ impl EditorialPalette {
         let t = self.tokens();
         if t.no_color {
             Style::default().add_modifier(Modifier::BOLD)
+        } else if self.is_editorial_preset() {
+            Style::default().fg(self.docs_blue_fg())
         } else {
             Style::default().fg(t.accent_soft)
         }

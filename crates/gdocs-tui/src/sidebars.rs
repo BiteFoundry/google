@@ -6,7 +6,9 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthStr;
 
-use crate::chrome::{render_hairline_scrollbar, render_section_header, truncate_width};
+use crate::chrome::{
+    format_thousands, render_hairline_scrollbar, render_section_header, truncate_width,
+};
 use crate::doc_view::wrap_plain_text;
 use crate::hitmap::{HitTarget, ScrollId};
 use crate::state::{FocusPane, TuiState};
@@ -18,10 +20,16 @@ pub fn render_left_sidebar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     }
     state.metrics.left_area = area;
 
-    // Split vertically: Documents (~42% min 5 rows) + Outline (rest).
-    let docs_h = ((u32::from(area.height) * 42) / 100)
-        .max(5)
-        .min(u32::from(area.height.saturating_sub(3))) as u16;
+    // Split vertically: adapt Documents height when only 1-2 docs are loaded so the left
+    // sidebar never wastes half its height on empty space above Outline.
+    let docs_h = if state.docs.len() <= 2 {
+        let compact = u32::try_from(state.docs.len()).unwrap_or(1) + 2;
+        compact.max(4).min(u32::from(area.height.saturating_sub(4))) as u16
+    } else {
+        ((u32::from(area.height) * 42) / 100)
+            .max(5)
+            .min(u32::from(area.height.saturating_sub(3))) as u16
+    };
     let docs_area = Rect::new(area.x, area.y, area.width, docs_h);
     let outline_area = Rect::new(
         area.x,
@@ -83,17 +91,33 @@ fn render_docs_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
             state.palette.body()
         };
 
-        let marker = if selected { "▸ " } else { "  " };
-        let star = if summary.starred { "★ " } else { "" };
-        let label = truncate_width(&format!("{marker}{star}{}", summary.title), text_w);
-        let pad = text_w.saturating_sub(UnicodeWidthStr::width(label.as_str()));
-        buf.set_stringn(
-            area.x,
-            y,
-            format!("{label}{}", " ".repeat(pad)),
-            text_w,
-            style,
-        );
+        let mut cx = area.x;
+        let mut rem_w = text_w;
+        if selected {
+            let bar_style = state.palette.active_bar().bg(style.bg.unwrap_or_default());
+            buf.set_stringn(cx, y, "┃ ", 2.min(rem_w), bar_style);
+        } else {
+            buf.set_stringn(cx, y, "  ", 2.min(rem_w), style);
+        }
+        cx = cx.saturating_add(2);
+        rem_w = rem_w.saturating_sub(2);
+
+        if summary.starred && rem_w >= 2 {
+            let star_style = if let Some(bg) = style.bg {
+                state.palette.star().bg(bg)
+            } else {
+                state.palette.star()
+            };
+            buf.set_stringn(cx, y, "★ ", 2, star_style);
+            cx = cx.saturating_add(2);
+            rem_w = rem_w.saturating_sub(2);
+        }
+
+        if rem_w > 0 {
+            let label = truncate_width(&summary.title, rem_w);
+            let pad = rem_w.saturating_sub(UnicodeWidthStr::width(label.as_str()));
+            buf.set_stringn(cx, y, format!("{label}{}", " ".repeat(pad)), rem_w, style);
+        }
         state.hitmap.push(row_rect, HitTarget::DocRow(idx));
     }
 
@@ -136,13 +160,42 @@ fn render_outline_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     };
 
     if doc.sections.is_empty() {
-        buf.set_stringn(
-            area.x.saturating_add(2),
-            list_y,
-            "No headings",
-            usize::from(area.width.saturating_sub(3)),
-            state.palette.muted(),
-        );
+        let p = &state.palette;
+        let inner_w = usize::from(area.width.saturating_sub(3)).max(4);
+        let est_mins = (doc.char_count / 600).max(1);
+        let is_drive = doc.web_view_link.contains("drive.google.com");
+        let kind_label = if is_drive { "Drive file" } else { "Google Doc" };
+        let rows: [(&str, String); 4] = [
+            ("Type", kind_label.to_string()),
+            ("Chars", format_thousands(doc.char_count)),
+            ("Links", doc.links.len().to_string()),
+            ("Read", format!("~{est_mins} min")),
+        ];
+        for (idx, (k, v)) in rows.iter().enumerate().take(list_h) {
+            let y = list_y.saturating_add(idx as u16);
+            let key_txt = format!("{k:<6}");
+            let kw = u16::try_from(UnicodeWidthStr::width(key_txt.as_str())).unwrap_or(6);
+            buf.set_stringn(
+                area.x.saturating_add(2),
+                y,
+                &key_txt,
+                usize::from(kw),
+                p.sub_accent(),
+            );
+            let val_w = inner_w.saturating_sub(usize::from(kw) + 1);
+            if val_w > 0 {
+                buf.set_stringn(
+                    area.x
+                        .saturating_add(2)
+                        .saturating_add(kw)
+                        .saturating_add(1),
+                    y,
+                    truncate_width(v, val_w),
+                    val_w,
+                    p.body(),
+                );
+            }
+        }
         return;
     }
 
@@ -154,29 +207,43 @@ fn render_outline_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         let hovered = !active && state.hover.is_hovered(row_rect);
 
         let indent = usize::from(sec.level.saturating_sub(1)).min(3) * 2;
-        let marker = if active { "▸ " } else { "  " };
         let style = if active && state.focus == FocusPane::Outline {
             state.palette.selected()
         } else if active {
-            state.palette.primary_bold()
+            state.palette.accent()
         } else if hovered {
             state.palette.hover()
         } else if sec.level == 1 {
             state.palette.primary()
+        } else if sec.level == 2 {
+            state.palette.body()
         } else {
             state.palette.muted()
         };
 
-        let raw = format!("{marker}{}{}", " ".repeat(indent), sec.heading);
-        let label = truncate_width(&raw, text_w.max(1));
-        let pad = text_w.saturating_sub(UnicodeWidthStr::width(label.as_str()));
-        buf.set_stringn(
-            area.x,
-            y,
-            format!("{label}{}", " ".repeat(pad)),
-            text_w,
-            style,
-        );
+        if active {
+            let bar_style = if let Some(bg) = style.bg {
+                state.palette.active_bar().bg(bg)
+            } else {
+                state.palette.active_bar()
+            };
+            buf.set_stringn(area.x, y, "┃ ", 2.min(text_w), bar_style);
+        } else {
+            buf.set_stringn(area.x, y, "  ", 2.min(text_w), style);
+        }
+        let rem_w = text_w.saturating_sub(2);
+        if rem_w > 0 {
+            let raw = format!("{}{}", " ".repeat(indent), sec.heading);
+            let label = truncate_width(&raw, rem_w);
+            let pad = rem_w.saturating_sub(UnicodeWidthStr::width(label.as_str()));
+            buf.set_stringn(
+                area.x.saturating_add(2),
+                y,
+                format!("{label}{}", " ".repeat(pad)),
+                rem_w,
+                style,
+            );
+        }
         state
             .hitmap
             .push(row_rect, HitTarget::SectionRow(row_offset));

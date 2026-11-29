@@ -36,10 +36,10 @@ impl RenderedLine {
     }
 }
 
-/// Renders an editorial Markdown heading with zero raw `#` prefix clutter:
-/// - H1: `primary_bold` + subtle `───` hairline rule underneath
-/// - H2: `accent` bold tint + blank breathing line above
-/// - H3–H6: `primary_bold` + blank breathing line above
+/// Renders an editorial Markdown heading with Google Docs Native color hierarchy:
+/// - H1: Google Docs Blue (`accent`) bold + Docs Blue hairline rule underneath
+/// - H2: Google Workspace Teal (`sub_accent`) bold + blank breathing line above
+/// - H3–H6: Editorial Indigo (`warm_accent`) bold + blank breathing line above
 ///
 /// Returns the line index in `out` where the heading text itself begins (for Outline jump).
 pub(crate) fn render_heading_lines(
@@ -54,16 +54,19 @@ pub(crate) fn render_heading_lines(
     }
     let line_idx = out.len();
     let h_style = match level {
-        1 => palette.primary_bold(),
-        2 => palette.accent(),
-        _ => palette.primary_bold(),
+        1 => palette.accent(),
+        2 => palette.sub_accent(),
+        _ => palette.warm_accent(),
     };
     for wrapped in wrap_plain_text(heading_text, max_w) {
         out.push(RenderedLine::plain(wrapped, h_style));
     }
     if level == 1 {
         let rule_len = UnicodeWidthStr::width(heading_text).clamp(8, max_w);
-        out.push(RenderedLine::plain("─".repeat(rule_len), palette.rule()));
+        out.push(RenderedLine::plain(
+            "─".repeat(rule_len),
+            palette.brand_rule(),
+        ));
     }
     out.push(RenderedLine::empty());
     line_idx
@@ -119,7 +122,7 @@ pub(crate) fn render_table_block(
 
     for (r_idx, row) in parsed_rows.iter().enumerate() {
         let cell_style = if r_idx == 0 {
-            palette.primary_bold()
+            palette.accent()
         } else {
             palette.body()
         };
@@ -197,6 +200,30 @@ pub(crate) fn parse_inline_markdown(
                         continue;
                     }
                 }
+            }
+        }
+
+        if rest.starts_with("https://") || rest.starts_with("http://") {
+            let url_end = rest
+                .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
+                .unwrap_or(rest.len());
+            let mut candidate = &rest[..url_end];
+            while let Some(last) = candidate.chars().last() {
+                if matches!(last, '.' | ',' | ';' | ':' | ')' | ']' | '!') {
+                    candidate = &candidate[..candidate.len() - last.len_utf8()];
+                } else {
+                    break;
+                }
+            }
+            if candidate.len() > "http://a".len() {
+                flush_plain(&mut plain_buf, &mut out);
+                out.push(StyledSegment {
+                    text: candidate.to_string(),
+                    style: palette.link(),
+                    link_url: Some(candidate.to_string()),
+                });
+                rest = &rest[candidate.len()..];
+                continue;
             }
         }
 
@@ -435,7 +462,7 @@ mod tests {
         let h1_idx = render_heading_lines(1, "Overview & Architecture 🚀", 60, &palette, &mut out);
         assert_eq!(h1_idx, 0);
         assert_eq!(out[0].segments[0].text, "Overview & Architecture 🚀");
-        assert_eq!(out[0].segments[0].style, palette.primary_bold());
+        assert_eq!(out[0].segments[0].style, palette.accent());
         assert!(out[1].segments[0].text.chars().all(|c| c == '─'));
 
         out.push(RenderedLine::plain("Body paragraph", palette.body()));
@@ -445,7 +472,7 @@ mod tests {
         assert!(out[h2_idx - 1].segments.is_empty());
         assert_eq!(out[h2_idx].segments[0].text, "Core Components");
         assert!(!out[h2_idx].segments[0].text.contains('#'));
-        assert_eq!(out[h2_idx].segments[0].style, palette.accent());
+        assert_eq!(out[h2_idx].segments[0].style, palette.sub_accent());
 
         out.push(RenderedLine::plain("Details", palette.body()));
 
@@ -453,6 +480,6 @@ mod tests {
         assert!(out[h3_idx - 1].segments.is_empty());
         assert_eq!(out[h3_idx].segments[0].text, "Safety Invariants");
         assert!(!out[h3_idx].segments[0].text.contains('#'));
-        assert_eq!(out[h3_idx].segments[0].style, palette.primary_bold());
+        assert_eq!(out[h3_idx].segments[0].style, palette.warm_accent());
     }
 }

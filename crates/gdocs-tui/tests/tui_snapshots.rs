@@ -3,7 +3,10 @@
 
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers, MouseButton, MouseEvent,
+    MouseEventKind,
+};
 use gdocs_tui::{
     handle_key_event, handle_mouse_event, render, DividerId, FocusPane, HitTarget, OverlayState,
     TuiState,
@@ -536,4 +539,34 @@ fn reader_header_tabs_refresh_open_and_zero_double_bar_collisions() {
         !txt3.contains("││"),
         "3-pane comments frame must never have ││ collision:\n{txt3}"
     );
+}
+
+#[test]
+fn windows_key_release_events_do_not_double_step() {
+    let mut state = TuiState::new_demo("editorial-light", None);
+    let _ = draw_to_buffer(&mut state, 120, 36);
+
+    // Open Theme Picker
+    handle_key_event(&mut state, key(KeyCode::Char('t'), KeyModifiers::CONTROL));
+    let start_idx = match &state.overlay {
+        OverlayState::ThemePicker(p) => p.selected,
+        other => panic!("expected ThemePicker, got {other:?}"),
+    };
+
+    // Simulate Windows crossterm Up Press + Up Release: must move by exactly 1, not 2.
+    handle_key_event(&mut state, key(KeyCode::Up, KeyModifiers::NONE));
+    let release_up = KeyEvent {
+        code: KeyCode::Up,
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Release,
+        state: KeyEventState::NONE,
+    };
+    let rel_out = handle_key_event(&mut state, release_up);
+    assert!(!rel_out.dirty);
+
+    let after_idx = match &state.overlay {
+        OverlayState::ThemePicker(p) => p.selected,
+        other => panic!("expected ThemePicker, got {other:?}"),
+    };
+    assert_eq!(after_idx, start_idx - 1);
 }

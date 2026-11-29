@@ -41,10 +41,10 @@ pub fn render_onboarding(frame: &mut Frame, inner: Rect, state: &mut TuiState) {
     put(
         buf,
         &mut row,
-        "gdocs — Google Docs in your terminal",
-        p.primary_bold(),
+        "▤ gdocs — Google Docs in your terminal",
+        p.accent(),
     );
-    put(buf, &mut row, &"─".repeat(w.min(40)), p.rule());
+    put(buf, &mut row, &"━".repeat(w.min(40)), p.brand_rule());
     row = row.saturating_add(1);
 
     put(

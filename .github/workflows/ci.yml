@@ -63,3 +63,6 @@ jobs:
 
       - name: Doc tests
         run: cargo test --profile ci --doc
+
+      - name: Version sync check
+        run: node scripts/sync-version.mjs --check

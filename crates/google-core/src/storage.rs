@@ -1,0 +1,612 @@
+//! Shared SQLite WAL + FTS5 local cache storage with automatic CJK / short-query LIKE fallback.
+
+use std::fs;
+use std::path::Path;
+
+use bitefoundry_runtime::safe_text::escape_like;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+use crate::error::Result;
+
+/// Current centralized SQLite schema version (`PRAGMA user_version`).
+pub const SCHEMA_VERSION: i64 = 1;
+
+const MIGRATION_V1: &str = r#"
+CREATE TABLE IF NOT EXISTS drive_files (
+    file_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    parent_id TEXT,
+    modified_time TEXT,
+    web_view_link TEXT,
+    owners_json TEXT NOT NULL DEFAULT '[]',
+    starred INTEGER NOT NULL DEFAULT 0,
+    trashed INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS doc_snapshots (
+    doc_id TEXT NOT NULL,
+    tab_id TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    revision_id TEXT NOT NULL,
+    markdown TEXT NOT NULL,
+    sections_json TEXT NOT NULL,
+    comments_json TEXT NOT NULL DEFAULT '[]',
+    char_count INTEGER NOT NULL,
+    synced_at INTEGER NOT NULL,
+    PRIMARY KEY (doc_id, tab_id)
+);
+
+CREATE TABLE IF NOT EXISTS sheet_tabs (
+    spreadsheet_id TEXT NOT NULL,
+    gid INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    row_count INTEGER NOT NULL DEFAULT 0,
+    col_count INTEGER NOT NULL DEFAULT 0,
+    synced_at INTEGER NOT NULL,
+    PRIMARY KEY (spreadsheet_id, gid)
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS drive_fts USING fts5(
+    resource_id UNINDEXED,
+    resource_kind UNINDEXED,
+    title,
+    body,
+    tokenize = 'unicode61'
+);
+
+PRAGMA user_version = 1;
+"#;
+
+/// Row in the shared `drive_files` cache table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CachedDriveFile {
+    pub file_id: String,
+    pub name: String,
+    pub mime_type: String,
+    pub parent_id: Option<String>,
+    pub modified_time: Option<String>,
+    pub web_view_link: Option<String>,
+    pub owners_json: String,
+    pub starred: bool,
+    pub trashed: bool,
+    pub updated_at: i64,
+}
+
+/// Row in the shared `doc_snapshots` cache table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CachedDocSnapshot {
+    pub doc_id: String,
+    pub tab_id: String,
+    pub title: String,
+    pub revision_id: String,
+    pub markdown: String,
+    pub sections_json: String,
+    pub comments_json: String,
+    pub char_count: i64,
+    pub synced_at: i64,
+}
+
+/// Row in the shared `sheet_tabs` cache table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CachedSheetTab {
+    pub spreadsheet_id: String,
+    pub gid: i64,
+    pub title: String,
+    pub row_count: i64,
+    pub col_count: i64,
+    pub synced_at: i64,
+}
+
+/// Search match returned by [`GoogleStorage::search_fts`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchHit {
+    pub resource_id: String,
+    pub resource_kind: String,
+    pub title: String,
+    pub snippet: String,
+    /// `true` when the result came from the automatic CJK / short-query `LIKE` fallback.
+    pub used_fallback_like: bool,
+}
+
+/// Shared local SQLite cache shared by `gdocs`, `gsheets`, and `gdrive`.
+pub struct GoogleStorage {
+    conn: Connection,
+}
+
+impl GoogleStorage {
+    /// Opens (or creates) a WAL-mode SQLite cache database at `path` and applies migrations.
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let conn = Connection::open(path)?;
+        Self::init_connection(conn)
+    }
+
+    /// Opens an isolated in-memory SQLite database (useful for tests and `--demo` mode).
+    pub fn open_in_memory() -> Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        Self::init_connection(conn)
+    }
+
+    fn init_connection(conn: Connection) -> Result<Self> {
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA busy_timeout = 5000;
+             PRAGMA foreign_keys = ON;",
+        )?;
+
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if version < SCHEMA_VERSION {
+            conn.execute_batch(MIGRATION_V1)?;
+        }
+
+        Ok(Self { conn })
+    }
+
+    /// Returns the database's current `PRAGMA user_version`.
+    pub fn schema_version(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))?)
+    }
+
+    /// Returns the active SQLite `PRAGMA journal_mode` string.
+    pub fn journal_mode(&self) -> Result<String> {
+        Ok(self
+            .conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))?)
+    }
+
+    /// Inserts or updates a row in `drive_files`.
+    pub fn upsert_drive_file(&self, file: &CachedDriveFile) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO drive_files (
+                file_id, name, mime_type, parent_id, modified_time,
+                web_view_link, owners_json, starred, trashed, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(file_id) DO UPDATE SET
+                name = excluded.name,
+                mime_type = excluded.mime_type,
+                parent_id = excluded.parent_id,
+                modified_time = excluded.modified_time,
+                web_view_link = excluded.web_view_link,
+                owners_json = excluded.owners_json,
+                starred = excluded.starred,
+                trashed = excluded.trashed,
+                updated_at = excluded.updated_at",
+            params![
+                file.file_id,
+                file.name,
+                file.mime_type,
+                file.parent_id,
+                file.modified_time,
+                file.web_view_link,
+                file.owners_json,
+                i64::from(file.starred),
+                i64::from(file.trashed),
+                file.updated_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Fetches a cached `drive_files` entry by `file_id`.
+    pub fn get_drive_file(&self, file_id: &str) -> Result<Option<CachedDriveFile>> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT file_id, name, mime_type, parent_id, modified_time,
+                        web_view_link, owners_json, starred, trashed, updated_at
+                 FROM drive_files WHERE file_id = ?1",
+                params![file_id],
+                |r| {
+                    Ok(CachedDriveFile {
+                        file_id: r.get(0)?,
+                        name: r.get(1)?,
+                        mime_type: r.get(2)?,
+                        parent_id: r.get(3)?,
+                        modified_time: r.get(4)?,
+                        web_view_link: r.get(5)?,
+                        owners_json: r.get(6)?,
+                        starred: r.get::<_, i64>(7)? != 0,
+                        trashed: r.get::<_, i64>(8)? != 0,
+                        updated_at: r.get(9)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    /// Lists cached `drive_files`, optionally filtered by `mime_type`, ordered by `updated_at` desc.
+    pub fn list_drive_files(
+        &self,
+        mime_type: Option<&str>,
+        include_trashed: bool,
+        limit: usize,
+    ) -> Result<Vec<CachedDriveFile>> {
+        let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut stmt = self.conn.prepare(
+            "SELECT file_id, name, mime_type, parent_id, modified_time,
+                    web_view_link, owners_json, starred, trashed, updated_at
+             FROM drive_files
+             WHERE (?1 IS NULL OR mime_type = ?1)
+               AND (?2 = 1 OR trashed = 0)
+             ORDER BY COALESCE(modified_time, '') DESC, updated_at DESC
+             LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(
+            params![mime_type, i64::from(include_trashed), limit_i64],
+            |r| {
+                Ok(CachedDriveFile {
+                    file_id: r.get(0)?,
+                    name: r.get(1)?,
+                    mime_type: r.get(2)?,
+                    parent_id: r.get(3)?,
+                    modified_time: r.get(4)?,
+                    web_view_link: r.get(5)?,
+                    owners_json: r.get(6)?,
+                    starred: r.get::<_, i64>(7)? != 0,
+                    trashed: r.get::<_, i64>(8)? != 0,
+                    updated_at: r.get(9)?,
+                })
+            },
+        )?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+
+    /// Upserts a `doc_snapshots` entry and refreshes its `drive_fts` index atomically.
+    pub fn upsert_doc_snapshot(&mut self, snap: &CachedDocSnapshot) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO doc_snapshots (
+                doc_id, tab_id, title, revision_id, markdown,
+                sections_json, comments_json, char_count, synced_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(doc_id, tab_id) DO UPDATE SET
+                title = excluded.title,
+                revision_id = excluded.revision_id,
+                markdown = excluded.markdown,
+                sections_json = excluded.sections_json,
+                comments_json = excluded.comments_json,
+                char_count = excluded.char_count,
+                synced_at = excluded.synced_at",
+            params![
+                snap.doc_id,
+                snap.tab_id,
+                snap.title,
+                snap.revision_id,
+                snap.markdown,
+                snap.sections_json,
+                snap.comments_json,
+                snap.char_count,
+                snap.synced_at,
+            ],
+        )?;
+
+        let resource_id = if snap.tab_id.is_empty() {
+            snap.doc_id.clone()
+        } else {
+            format!("{}#{}", snap.doc_id, snap.tab_id)
+        };
+        tx.execute(
+            "DELETE FROM drive_fts WHERE resource_id = ?1 AND resource_kind = 'document'",
+            params![resource_id],
+        )?;
+        tx.execute(
+            "INSERT INTO drive_fts (resource_id, resource_kind, title, body)
+             VALUES (?1, 'document', ?2, ?3)",
+            params![resource_id, snap.title, snap.markdown],
+        )?;
+
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Fetches a cached `doc_snapshots` entry by `(doc_id, tab_id)`.
+    pub fn get_doc_snapshot(
+        &self,
+        doc_id: &str,
+        tab_id: &str,
+    ) -> Result<Option<CachedDocSnapshot>> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT doc_id, tab_id, title, revision_id, markdown,
+                        sections_json, comments_json, char_count, synced_at
+                 FROM doc_snapshots
+                 WHERE doc_id = ?1 AND tab_id = ?2",
+                params![doc_id, tab_id],
+                |r| {
+                    Ok(CachedDocSnapshot {
+                        doc_id: r.get(0)?,
+                        tab_id: r.get(1)?,
+                        title: r.get(2)?,
+                        revision_id: r.get(3)?,
+                        markdown: r.get(4)?,
+                        sections_json: r.get(5)?,
+                        comments_json: r.get(6)?,
+                        char_count: r.get(7)?,
+                        synced_at: r.get(8)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    /// Lists cached `doc_snapshots` ordered by `synced_at` descending.
+    pub fn list_doc_snapshots(&self, limit: usize) -> Result<Vec<CachedDocSnapshot>> {
+        let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut stmt = self.conn.prepare(
+            "SELECT doc_id, tab_id, title, revision_id, markdown,
+                    sections_json, comments_json, char_count, synced_at
+             FROM doc_snapshots
+             ORDER BY synced_at DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit_i64], |r| {
+            Ok(CachedDocSnapshot {
+                doc_id: r.get(0)?,
+                tab_id: r.get(1)?,
+                title: r.get(2)?,
+                revision_id: r.get(3)?,
+                markdown: r.get(4)?,
+                sections_json: r.get(5)?,
+                comments_json: r.get(6)?,
+                char_count: r.get(7)?,
+                synced_at: r.get(8)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+
+    /// Upserts a row in `sheet_tabs`.
+    pub fn upsert_sheet_tab(&self, tab: &CachedSheetTab) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO sheet_tabs (
+                spreadsheet_id, gid, title, row_count, col_count, synced_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(spreadsheet_id, gid) DO UPDATE SET
+                title = excluded.title,
+                row_count = excluded.row_count,
+                col_count = excluded.col_count,
+                synced_at = excluded.synced_at",
+            params![
+                tab.spreadsheet_id,
+                tab.gid,
+                tab.title,
+                tab.row_count,
+                tab.col_count,
+                tab.synced_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Lists all cached tabs for a spreadsheet ordered by `gid`.
+    pub fn list_sheet_tabs(&self, spreadsheet_id: &str) -> Result<Vec<CachedSheetTab>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT spreadsheet_id, gid, title, row_count, col_count, synced_at
+             FROM sheet_tabs
+             WHERE spreadsheet_id = ?1
+             ORDER BY gid ASC",
+        )?;
+        let rows = stmt.query_map(params![spreadsheet_id], |r| {
+            Ok(CachedSheetTab {
+                spreadsheet_id: r.get(0)?,
+                gid: r.get(1)?,
+                title: r.get(2)?,
+                row_count: r.get(3)?,
+                col_count: r.get(4)?,
+                synced_at: r.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+
+    /// Inserts or replaces an arbitrary entry in `drive_fts`.
+    pub fn upsert_fts_entry(
+        &mut self,
+        resource_id: &str,
+        resource_kind: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM drive_fts WHERE resource_id = ?1 AND resource_kind = ?2",
+            params![resource_id, resource_kind],
+        )?;
+        tx.execute(
+            "INSERT INTO drive_fts (resource_id, resource_kind, title, body)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![resource_id, resource_kind, title, body],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Removes an entry from `drive_fts`.
+    pub fn delete_fts_entry(&self, resource_id: &str, resource_kind: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM drive_fts WHERE resource_id = ?1 AND resource_kind = ?2",
+            params![resource_id, resource_kind],
+        )?;
+        Ok(())
+    }
+
+    /// Searches `drive_fts` with automatic `LIKE ... ESCAPE '\'` fallback for queries shorter than
+    /// 3 characters or CJK queries returning zero FTS5 hits.
+    pub fn search_fts(
+        &self,
+        query: &str,
+        kind_filter: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+
+        let char_len = trimmed.chars().count();
+        let has_cjk = contains_cjk(trimmed);
+
+        if char_len < 3 || has_like_special_chars(trimmed) {
+            return self.search_like_fallback(trimmed, kind_filter, limit);
+        }
+
+        let fts_hits = self.search_fts5_only(trimmed, kind_filter, limit)?;
+        if !fts_hits.is_empty() {
+            return Ok(fts_hits);
+        }
+
+        if has_cjk {
+            return self.search_like_fallback(trimmed, kind_filter, limit);
+        }
+
+        Ok(Vec::new())
+    }
+
+    fn search_fts5_only(
+        &self,
+        query: &str,
+        kind_filter: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
+        let Some(fts_query) = build_fts5_query(query) else {
+            return Ok(Vec::new());
+        };
+        let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut stmt = self.conn.prepare(
+            "SELECT resource_id, resource_kind, title,
+                    snippet(drive_fts, 3, '[', ']', '...', 18)
+             FROM drive_fts
+             WHERE drive_fts MATCH ?1
+               AND (?2 IS NULL OR resource_kind = ?2)
+             ORDER BY bm25(drive_fts) ASC
+             LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![fts_query, kind_filter, limit_i64], |r| {
+            Ok(SearchHit {
+                resource_id: r.get(0)?,
+                resource_kind: r.get(1)?,
+                title: r.get(2)?,
+                snippet: r.get(3)?,
+                used_fallback_like: false,
+            })
+        })?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+
+    fn search_like_fallback(
+        &self,
+        query: &str,
+        kind_filter: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>> {
+        let escaped = escape_like(query);
+        let pattern = format!("%{escaped}%");
+        let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut stmt = self.conn.prepare(
+            "SELECT resource_id, resource_kind, title, body
+             FROM drive_fts
+             WHERE (title LIKE ?1 ESCAPE '\\' OR body LIKE ?1 ESCAPE '\\')
+               AND (?2 IS NULL OR resource_kind = ?2)
+             LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![pattern, kind_filter, limit_i64], |r| {
+            let body: String = r.get(3)?;
+            Ok(SearchHit {
+                resource_id: r.get(0)?,
+                resource_kind: r.get(1)?,
+                title: r.get(2)?,
+                snippet: make_excerpt(&body, query, 120),
+                used_fallback_like: true,
+            })
+        })?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item?);
+        }
+        Ok(out)
+    }
+}
+
+/// Builds a safe FTS5 `MATCH` query by quoting whitespace-delimited tokens.
+fn build_fts5_query(raw: &str) -> Option<String> {
+    let tokens: Vec<String> = raw
+        .split_whitespace()
+        .filter(|t| !t.is_empty())
+        .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
+        .collect();
+    if tokens.is_empty() {
+        None
+    } else {
+        Some(tokens.join(" "))
+    }
+}
+
+/// Returns `true` if `s` contains Hangul, CJK Unified Ideographs, Hiragana, or Katakana.
+pub fn contains_cjk(s: &str) -> bool {
+    s.chars().any(|ch| {
+        let c = ch as u32;
+        matches!(
+            c,
+            0x1100..=0x11FF
+                | 0x3040..=0x30FF
+                | 0x3130..=0x318F
+                | 0x3400..=0x4DBF
+                | 0x4E00..=0x9FFF
+                | 0xAC00..=0xD7AF
+                | 0xF900..=0xFAFF
+        )
+    })
+}
+
+fn has_like_special_chars(s: &str) -> bool {
+    s.contains('%') || s.contains('_') || s.contains('\\')
+}
+
+fn make_excerpt(body: &str, needle: &str, max_chars: usize) -> String {
+    let lower_body = body.to_lowercase();
+    let lower_needle = needle.to_lowercase();
+    let start_byte = lower_body
+        .find(&lower_needle)
+        .map(|idx| {
+            // Walk back up to ~30 chars on UTF-8 char boundaries.
+            body[..idx]
+                .char_indices()
+                .rev()
+                .nth(30)
+                .map_or(0, |(b, _)| b)
+        })
+        .unwrap_or(0);
+    let slice = &body[start_byte..];
+    let excerpt: String = slice.chars().take(max_chars).collect();
+    if slice.chars().count() > max_chars {
+        format!("{excerpt}...")
+    } else {
+        excerpt
+    }
+}

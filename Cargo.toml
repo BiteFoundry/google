@@ -1,0 +1,56 @@
+[workspace]
+resolver = "2"
+members = ["crates/google-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/BiteFoundry/google"
+
+[workspace.dependencies]
+anyhow = "1"
+arboard = { version = "3", features = ["image-data"] }
+axum = "0.8"
+base64 = "0.22"
+bitefoundry-runtime = { git = "https://github.com/BiteFoundry/bitefoundry-runtime", rev = "94c98e0de1d18e0829a0caa1493fad2f65a425a4" }
+bitefoundry-theme = { git = "https://github.com/BiteFoundry/bitefoundry-theme", rev = "347e244d2fa1267166b473b1e7a1024ef822d3f1" }
+bitefoundry-tui-mouse = { git = "https://github.com/BiteFoundry/bitefoundry-tui-mouse", rev = "3e3f6f013028dfebc5976e28022dc35e521cd0e4" }
+clap = { version = "4", features = ["derive"] }
+crossterm = "0.28"
+dirs = "6"
+insta = "1.49"
+keyring = "3"
+open = "5"
+percent-encoding = "2"
+rand = "0.8"
+ratatui = "0.29"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "rustls-tls-native-roots", "http2", "gzip"] }
+ring = "0.17"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+thiserror = "2"
+time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+toml = "0.8"
+tower-http = { version = "0.6", features = ["cors"] }
+unicode-width = "0.2"
+url = "2"
+
+[profile.ci]
+inherits = "dev"
+opt-level = 0
+debug = 0
+
+[profile.dev.build-override]
+opt-level = 3
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

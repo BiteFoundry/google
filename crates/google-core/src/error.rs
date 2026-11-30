@@ -73,6 +73,39 @@ pub enum GoogleError {
 }
 
 impl GoogleError {
+    /// Returns the canonical machine-readable BiteFoundry error code for this error.
+    pub fn error_code(&self) -> &'static str {
+        match self {
+            Self::AuthRequired { .. } => "not_authenticated",
+            Self::InsufficientScope { .. } => "permission_denied",
+            Self::WrongResourceKind { .. } | Self::InvalidInput(_) => "invalid_argument",
+            Self::RevisionConflict { .. } => "revision_conflict",
+            Self::NotFound { .. } => "not_found",
+            Self::RateLimited { .. } => "rate_limited",
+            Self::ApiError { status, .. } => match *status {
+                400 => "invalid_argument",
+                401 => "not_authenticated",
+                403 => "permission_denied",
+                404 => "not_found",
+                409 => "conflict",
+                412 => "precondition_failed",
+                429 => "rate_limited",
+                _ => "api_error",
+            },
+            Self::Http(err) => match err.status().map(|s| s.as_u16()) {
+                Some(400) => "invalid_argument",
+                Some(401) => "not_authenticated",
+                Some(403) => "permission_denied",
+                Some(404) => "not_found",
+                Some(429) => "rate_limited",
+                _ => "network_error",
+            },
+            Self::Storage(_) => "storage_error",
+            Self::Config(_) => "config_error",
+            Self::Io(_) => "io_error",
+        }
+    }
+
     /// Returns the associated HTTP status code if this error corresponds to one.
     pub fn status_code(&self) -> Option<u16> {
         match self {
@@ -106,5 +139,59 @@ impl GoogleError {
             Self::Http(err) => err.is_timeout() || err.is_connect(),
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_canonical_suite_error_codes() {
+        assert_eq!(
+            GoogleError::AuthRequired {
+                account: "default".into(),
+                hint: "login".into()
+            }
+            .error_code(),
+            "not_authenticated"
+        );
+        assert_eq!(
+            GoogleError::InsufficientScope {
+                missing: vec!["documents".into()],
+                hint: "relogin".into()
+            }
+            .error_code(),
+            "permission_denied"
+        );
+        assert_eq!(
+            GoogleError::NotFound {
+                resource: "doc-1".into(),
+                message: "missing".into()
+            }
+            .error_code(),
+            "not_found"
+        );
+        assert_eq!(
+            GoogleError::InvalidInput("bad arg".into()).error_code(),
+            "invalid_argument"
+        );
+        assert_eq!(
+            GoogleError::RateLimited {
+                retry_after_secs: Some(5),
+                message: "slow down".into()
+            }
+            .error_code(),
+            "rate_limited"
+        );
+        assert_eq!(
+            GoogleError::ApiError {
+                status: 401,
+                code: None,
+                message: "unauth".into()
+            }
+            .error_code(),
+            "not_authenticated"
+        );
     }
 }

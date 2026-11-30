@@ -8,11 +8,14 @@
 pub mod auth_cmd;
 pub mod commands;
 
+use std::ffi::OsStr;
 use std::io::IsTerminal;
 
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use bitefoundry_runtime::cli::JsonErrorEnvelope;
+use clap::{error::ErrorKind, Parser, Subcommand};
 use gdocs_core::{ParseOptions, DEFAULT_COMPACT_CHARS};
+use google_core::GoogleError;
 
 use crate::auth_cmd::{
     build_service, build_service_or_public, run_doctor, run_login, run_whoami, DoctorArgs,
@@ -115,9 +118,71 @@ pub enum Command {
     Update(UpdateArgs),
 }
 
+/// Returns `true` when the raw CLI arguments request `--json` / `-j` output before `--`.
+pub fn args_request_json<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    args.into_iter()
+        .skip(1)
+        .take_while(|arg| arg.as_ref().to_str() != Some("--"))
+        .any(|arg| {
+            let Some(text) = arg.as_ref().to_str() else {
+                return false;
+            };
+            text == "--json"
+                || text == "-j"
+                || (text.starts_with('-')
+                    && !text.starts_with("--")
+                    && text.len() > 2
+                    && text[1..].chars().all(|c| c.is_ascii_alphabetic())
+                    && text[1..].contains('j'))
+        })
+}
+
+/// Builds a canonical BiteFoundry [`JsonErrorEnvelope`] from any CLI error.
+pub fn error_envelope(err: &anyhow::Error) -> JsonErrorEnvelope {
+    if let Some(google_err) = err
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<GoogleError>())
+    {
+        let mut envelope = JsonErrorEnvelope::from_anyhow(google_err.error_code(), err)
+            .with_optional_http_status(google_err.status_code());
+        if let Some(hint) = google_err.hint() {
+            envelope = envelope.with_details(serde_json::json!({ "hint": hint }));
+        }
+        return envelope;
+    }
+    if let Some(clap_err) = err
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<clap::Error>())
+    {
+        return JsonErrorEnvelope::new("invalid_argument", clap_err.render().to_string().trim());
+    }
+    JsonErrorEnvelope::from_anyhow("error", err)
+}
+
 /// Parses CLI arguments and runs the requested `gdocs` command or interactive TUI.
 pub async fn run() -> Result<()> {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(err) => {
+            if matches!(
+                err.kind(),
+                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+            ) {
+                err.print()?;
+                return Ok(());
+            }
+            return Err(err.into());
+        }
+    };
+    run_cli(cli).await
+}
+
+/// Executes an already-parsed [`Cli`] invocation.
+pub async fn run_cli(cli: Cli) -> Result<()> {
     let ctx = GlobalContext {
         account: cli.account,
         demo: cli.demo,
@@ -381,5 +446,28 @@ mod tests {
         assert!(get_pager.print);
         assert!(get_pager.pager);
         assert!(matches!(get_pager.command, Some(Command::Get(_))));
+    }
+
+    #[test]
+    fn detects_json_flag_and_maps_error_envelopes() {
+        assert!(args_request_json(["gdocs", "list", "--json"]));
+        assert!(args_request_json(["gdocs", "doc-1", "-j"]));
+        assert!(args_request_json(["gdocs", "-jp", "doc-1"]));
+        assert!(!args_request_json(["gdocs", "list"]));
+        assert!(!args_request_json(["gdocs", "search", "--", "-j"]));
+
+        let auth_err: anyhow::Error = GoogleError::AuthRequired {
+            account: "default".into(),
+            hint: "run login".into(),
+        }
+        .into();
+        let env = error_envelope(&auth_err);
+        assert!(!env.ok);
+        assert_eq!(env.error.code, "not_authenticated");
+        assert_eq!(env.error.http_status, Some(401));
+        assert_eq!(
+            env.error.details,
+            Some(serde_json::json!({ "hint": "run login" }))
+        );
     }
 }

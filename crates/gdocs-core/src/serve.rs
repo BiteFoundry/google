@@ -119,20 +119,11 @@ struct ServerState {
 }
 
 fn google_error_to_api(err: GoogleError) -> ApiError {
-    let (status, code) = match err.status_code() {
-        Some(400) => (StatusCode::BAD_REQUEST, "bad_request"),
-        Some(401) => (StatusCode::UNAUTHORIZED, "unauthorized"),
-        Some(403) => (StatusCode::FORBIDDEN, "forbidden"),
-        Some(404) => (StatusCode::NOT_FOUND, "not_found"),
-        Some(409) => (StatusCode::CONFLICT, "conflict"),
-        Some(412) => (StatusCode::PRECONDITION_FAILED, "precondition_failed"),
-        Some(429) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
-        Some(code) => (
-            StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-            "api_error",
-        ),
-        None => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
-    };
+    let status = err
+        .status_code()
+        .and_then(|code| StatusCode::from_u16(code).ok())
+        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let code = err.error_code();
     ApiError::new(status, code, err.to_string())
 }
 

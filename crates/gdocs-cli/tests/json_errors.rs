@@ -1,0 +1,116 @@
+//! End-to-end binary tests verifying `--json` / `-j` error envelopes on `stdout`
+//! and clean human-readable errors on `stderr`.
+
+use std::process::Command;
+
+use serde_json::Value;
+
+fn gdocs_bin() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_gdocs"))
+}
+
+#[test]
+fn demo_missing_doc_with_json_flag_emits_not_found_envelope_on_stdout() {
+    let out = gdocs_bin()
+        .args(["--demo", "get", "nonexistent-id-12345", "-j"])
+        .output()
+        .expect("spawn gdocs");
+
+    assert!(
+        !out.status.success(),
+        "expected non-zero exit code for missing demo doc"
+    );
+    let stdout = String::from_utf8(out.stdout).expect("utf-8 stdout");
+    let stderr = String::from_utf8(out.stderr).expect("utf-8 stderr");
+    assert!(
+        stderr.trim().is_empty(),
+        "expected empty stderr in --json mode, got: {stderr}"
+    );
+
+    let parsed: Value = serde_json::from_str(stdout.trim())
+        .unwrap_or_else(|e| panic!("stdout must be valid JSON ({e}): {stdout}"));
+    assert_eq!(parsed["ok"], false);
+    assert_eq!(parsed["error"]["code"], "not_found");
+    assert_eq!(parsed["error"]["http_status"], 404);
+    assert!(parsed["error"]["message"]
+        .as_str()
+        .is_some_and(|m| m.contains("nonexistent-id-12345")));
+}
+
+#[test]
+fn unauthenticated_list_with_json_flag_emits_not_authenticated_on_stdout() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let out = gdocs_bin()
+        .env("BITEFOUNDRY_GOOGLE_CONFIG_DIR", tmp.path())
+        .args(["list", "--json"])
+        .output()
+        .expect("spawn gdocs");
+
+    assert!(
+        !out.status.success(),
+        "expected non-zero exit code when unauthenticated"
+    );
+    let stdout = String::from_utf8(out.stdout).expect("utf-8 stdout");
+    let stderr = String::from_utf8(out.stderr).expect("utf-8 stderr");
+    assert!(
+        stderr.trim().is_empty(),
+        "expected empty stderr in --json mode, got: {stderr}"
+    );
+
+    let parsed: Value = serde_json::from_str(stdout.trim())
+        .unwrap_or_else(|e| panic!("stdout must be valid JSON ({e}): {stdout}"));
+    assert_eq!(parsed["ok"], false);
+    assert_eq!(parsed["error"]["code"], "not_authenticated");
+    assert_eq!(parsed["error"]["http_status"], 401);
+    assert!(parsed["error"]["details"]["hint"].as_str().is_some());
+}
+
+#[test]
+fn invalid_cli_args_with_json_flag_emits_invalid_argument_on_stdout() {
+    let out = gdocs_bin()
+        .args(["docs", "read", "nonexistent-id-12345", "-j"])
+        .output()
+        .expect("spawn gdocs");
+
+    assert!(
+        !out.status.success(),
+        "expected non-zero exit code for invalid CLI args"
+    );
+    let stdout = String::from_utf8(out.stdout).expect("utf-8 stdout");
+    let stderr = String::from_utf8(out.stderr).expect("utf-8 stderr");
+    assert!(
+        stderr.trim().is_empty(),
+        "expected empty stderr in --json mode, got: {stderr}"
+    );
+
+    let parsed: Value = serde_json::from_str(stdout.trim())
+        .unwrap_or_else(|e| panic!("stdout must be valid JSON ({e}): {stdout}"));
+    assert_eq!(parsed["ok"], false);
+    assert_eq!(parsed["error"]["code"], "invalid_argument");
+    assert!(parsed["error"]["message"]
+        .as_str()
+        .is_some_and(|m| !m.is_empty()));
+}
+
+#[test]
+fn missing_doc_without_json_flag_prints_clean_error_on_stderr() {
+    let out = gdocs_bin()
+        .args(["--demo", "get", "nonexistent-id-12345"])
+        .output()
+        .expect("spawn gdocs");
+
+    assert!(
+        !out.status.success(),
+        "expected non-zero exit code for missing demo doc"
+    );
+    let stdout = String::from_utf8(out.stdout).expect("utf-8 stdout");
+    let stderr = String::from_utf8(out.stderr).expect("utf-8 stderr");
+    assert!(
+        stdout.trim().is_empty(),
+        "expected empty stdout without --json, got: {stdout}"
+    );
+    assert!(
+        stderr.starts_with("Error: "),
+        "expected clean `Error: ...` on stderr, got: {stderr}"
+    );
+}

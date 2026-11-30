@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use bitefoundry_runtime::updater::{
     check_or_apply_update_with_client, cleanup_stale_old_binary, UpdaterConfig,
 };
@@ -15,6 +15,7 @@ use gdocs_core::{
 };
 use google_core::http::build_reqwest_client;
 use google_core::mcp::{run_stdio, McpServerConfig, DEFAULT_MAX_OUTPUT_CHARS};
+use google_core::GoogleError;
 use serde_json::json;
 
 use crate::auth_cmd::{build_service, build_service_or_public, print_json, GlobalContext};
@@ -356,8 +357,9 @@ pub async fn run_create(ctx: &GlobalContext, args: CreateArgs) -> Result<()> {
 }
 
 pub async fn run_append(ctx: &GlobalContext, args: AppendArgs) -> Result<()> {
-    let markdown = read_inline_or_file(args.markdown, args.file)?
-        .ok_or_else(|| anyhow::anyhow!("Pass --markdown <TEXT> or --file <PATH>"))?;
+    let markdown = read_inline_or_file(args.markdown, args.file)?.ok_or_else(|| {
+        GoogleError::InvalidInput("Pass --markdown <TEXT> or --file <PATH>".into())
+    })?;
     let service = build_service(ctx, false)?;
     let res = service
         .append_doc_markdown(
@@ -375,7 +377,9 @@ pub async fn run_edit(ctx: &GlobalContext, args: EditArgs) -> Result<()> {
     let service = build_service(ctx, false)?;
     let res = if let Some(section) = args.section.as_deref() {
         let md = read_inline_or_file(args.markdown, args.file)?.ok_or_else(|| {
-            anyhow::anyhow!("--section requires --markdown <TEXT> or --file <PATH>")
+            GoogleError::InvalidInput(
+                "--section requires --markdown <TEXT> or --file <PATH>".into(),
+            )
         })?;
         service
             .replace_doc_section(
@@ -391,7 +395,7 @@ pub async fn run_edit(ctx: &GlobalContext, args: EditArgs) -> Result<()> {
         let replace = args
             .replace
             .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("--find requires --replace <TEXT>"))?;
+            .ok_or_else(|| GoogleError::InvalidInput("--find requires --replace <TEXT>".into()))?;
         service
             .replace_doc_text(
                 &args.doc,
@@ -403,9 +407,11 @@ pub async fn run_edit(ctx: &GlobalContext, args: EditArgs) -> Result<()> {
             )
             .await?
     } else {
-        bail!(
+        return Err(GoogleError::InvalidInput(
             "Specify either `--section <HEADING> --markdown <MD>` or `--find <OLD> --replace <NEW>`"
-        );
+                .into(),
+        )
+        .into());
     };
     print_edit_result(ctx.json, &res)
 }
@@ -476,7 +482,10 @@ pub async fn run_update(ctx: &GlobalContext, args: UpdateArgs) -> Result<()> {
 
 fn read_inline_or_file(inline: Option<String>, file: Option<PathBuf>) -> Result<Option<String>> {
     match (inline, file) {
-        (Some(_), Some(_)) => bail!("Pass either --markdown or --file, not both"),
+        (Some(_), Some(_)) => Err(GoogleError::InvalidInput(
+            "Pass either --markdown or --file, not both".into(),
+        )
+        .into()),
         (Some(text), None) => Ok(Some(text)),
         (None, Some(path)) => {
             let content = fs::read_to_string(&path)

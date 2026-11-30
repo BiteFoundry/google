@@ -8,14 +8,13 @@ use bitefoundry_tui_chrome::{
 };
 use gdocs_core::{GdocsService, ParseOptions};
 use google_core::GoogleConfig;
-use ratatui::backend::CrosstermBackend;
-use ratatui::Terminal;
 
+use super::TuiTerminal;
 use crate::state::{build_edit_confirm, OverlayState, PendingDocEdit, TuiState};
 
 /// Terminal handles required when suspending the TUI for `$EDITOR`.
 pub(super) struct TerminalContext<'a> {
-    pub terminal: &'a mut Terminal<CrosstermBackend<io::Stdout>>,
+    pub terminal: &'a mut TuiTerminal,
     pub guard: &'a mut TerminalGuard,
     pub event_reader: &'a EventReader,
 }

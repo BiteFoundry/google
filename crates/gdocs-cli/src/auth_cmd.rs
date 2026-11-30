@@ -17,8 +17,9 @@ use google_core::auth::{
 use google_core::http::build_reqwest_client;
 use google_core::{
     account_cache_db_path, resolve_config_dir, AccountProfile, AccountTokenProvider, AuthMode,
-    GoogleConfig, GoogleHttpClient, GoogleHttpConfig, GoogleStorage, KeyringTokenStore,
-    LoopbackListener, OAuthStartParams, TokenStore, DOCS_READ_SCOPES, DOCS_WRITE_SCOPES,
+    GoogleConfig, GoogleError, GoogleHttpClient, GoogleHttpConfig, GoogleStorage,
+    KeyringTokenStore, LoopbackListener, OAuthStartParams, TokenStore, DOCS_READ_SCOPES,
+    DOCS_WRITE_SCOPES,
 };
 use serde_json::{json, Value};
 
@@ -152,10 +153,11 @@ fn build_service_inner(
         if allow_public_fallback && ctx.account.is_none() {
             return build_public_service();
         }
-        anyhow::bail!(
-            "Account '{}' is not configured. Read public links with `gdocs <shared-doc-url>`, sign in with `gdocs login --oauth-file auto` or `gdocs login --adc`, or try `gdocs --demo`.",
-            account_name
-        );
+        return Err(GoogleError::AuthRequired {
+            account: account_name.to_string(),
+            hint: "Read public links with `gdocs <shared-doc-url>`, sign in with `gdocs login --oauth-file auto` or `gdocs login --adc`, or try `gdocs --demo`.".to_string(),
+        }
+        .into());
     };
 
     let ca_cert_path = profile.ca_cert_path.as_deref().map(PathBuf::from);

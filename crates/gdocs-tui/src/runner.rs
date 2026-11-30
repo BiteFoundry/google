@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use bitefoundry_theme::{discover_app_themes, probe_terminal_brightness, DEFAULT_OSC11_TIMEOUT};
 use bitefoundry_tui_chrome::{
-    coalesce_pushed_event, draw_synchronized, earliest_deadline, install_panic_hook, EventReader,
-    FramePacer, TerminalGuard, BATCH_EVENT_CAP, BATCH_TIME_CAP,
+    coalesce_pushed_event, draw_synchronized, earliest_deadline, edit_text_in_external_editor,
+    install_panic_hook, run_with_suspended_tui, EventReader, FramePacer, IconSet, TerminalGuard,
+    BATCH_EVENT_CAP, BATCH_TIME_CAP, WHICH_KEY_TIMEOUT,
 };
 use gdocs_core::{DocDetail, DocSummary, GdocsService, ParseOptions, GOOGLE_DOC_MIME};
 use google_core::{resolve_config_dir, GoogleConfig};
@@ -24,7 +25,7 @@ use ratatui::Terminal;
 use crate::action::{handle_key_event, handle_mouse_event};
 use crate::palette::THEME_EDITORIAL_AUTO;
 use crate::render::render;
-use crate::state::{OverlayState, TuiState};
+use crate::state::{build_edit_confirm, OverlayState, TuiState};
 
 /// Launch options passed from `gdocs-cli` into [`run_tui`].
 #[derive(Debug, Clone, Default)]
@@ -33,6 +34,7 @@ pub struct TuiLaunchConfig {
     pub account: Option<String>,
     pub theme: Option<String>,
     pub read_only: bool,
+    pub no_nerd_fonts: bool,
     pub initial_doc: Option<DocDetail>,
 }
 
@@ -172,14 +174,22 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
         TuiState::new_onboarding(&effective_theme, probed_brightness)
     };
 
+    state.icons = IconSet::resolve(config.no_nerd_fonts);
+    state.read_only = config.read_only
+        || state.demo_mode
+        || state.onboarding
+        || service
+            .as_ref()
+            .is_none_or(|s| s.is_readonly() || s.is_public() || s.is_demo());
+
     // Install idempotent panic hook that restores ?2026l, cursor, mouse, alt-screen & ConPTY QuickEdit.
     install_panic_hook();
 
-    let guard = TerminalGuard::enter(true, false)?;
+    let mut guard = TerminalGuard::enter(true, false)?;
     let backend = CrosstermBackend::new(io::stdout());
     let mut terminal = Terminal::new(backend)?;
     terminal.clear()?;
-    let (_event_reader, event_rx) = EventReader::spawn_channel()?;
+    let (event_reader, event_rx) = EventReader::spawn_channel()?;
 
     let mut pacer = FramePacer::default();
     let mut dirty = true;
@@ -187,6 +197,9 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
     let mut batch = Vec::with_capacity(64);
 
     while !state.should_quit {
+        if state.expire_leader(Instant::now()) {
+            dirty = true;
+        }
         if dirty {
             let now = Instant::now();
             if pacer.next_render_delay(now).is_none() || has_pending_io(&state) {
@@ -214,6 +227,64 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
                     let _ = cfg.save(dir);
                 }
             }
+        }
+        if state.pending_external_edit {
+            state.pending_external_edit = false;
+            if let Some(doc) = state.active_doc.clone() {
+                if state.is_edit_read_only() {
+                    state.toast = Some(
+                        "Read-only mode: sign in and disable --read-only to edit in $EDITOR"
+                            .to_string(),
+                    );
+                } else {
+                    match run_with_suspended_tui(
+                        &mut terminal,
+                        &mut guard,
+                        Some(&event_reader),
+                        || edit_text_in_external_editor(&doc.markdown, "md"),
+                    ) {
+                        Ok(Some(updated)) => {
+                            state.pending_confirm = Some(build_edit_confirm(&doc, updated));
+                            state.toast = None;
+                        }
+                        Ok(None) => {
+                            state.toast = Some("No changes in $EDITOR".to_string());
+                        }
+                        Err(err) => {
+                            state.toast = Some(format!("$EDITOR failed: {err}"));
+                        }
+                    }
+                }
+            }
+            dirty = true;
+            continue;
+        }
+        if let Some(edit) = state.pending_push_edit.take() {
+            if let Some(svc) = service.as_ref() {
+                match svc
+                    .replace_doc_markdown(
+                        &edit.doc_id,
+                        edit.tab_id.as_deref(),
+                        &edit.updated_markdown,
+                        Some(&edit.prev_revision_id),
+                        false,
+                    )
+                    .await
+                {
+                    Ok(res) => {
+                        state.pending_doc_load = Some((edit.doc_id, edit.tab_id));
+                        state.toast = Some(format!("Pushed edit: {}", res.summary));
+                    }
+                    Err(err) => {
+                        state.toast = Some(format!("Push failed: {err}"));
+                    }
+                }
+            } else {
+                state.toast =
+                    Some("Cannot push edit: no live Google service connected".to_string());
+            }
+            dirty = true;
+            continue;
         }
         if state.pending_refresh {
             state.pending_refresh = false;
@@ -316,7 +387,12 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
         let deadline = next_loop_deadline(dirty, &pacer, ui_timer_deadline(&state), Instant::now());
         match wait_and_drain_batch(&event_rx, deadline, &mut batch) {
             WaitResult::Events => {}
-            WaitResult::Timeout => continue,
+            WaitResult::Timeout => {
+                if state.expire_leader(Instant::now()) {
+                    dirty = true;
+                }
+                continue;
+            }
             WaitResult::Disconnected => break,
         }
 
@@ -356,13 +432,14 @@ fn has_pending_io(state: &TuiState) -> bool {
     state.pending_refresh
         || state.pending_doc_load.is_some()
         || state.pending_search_query.is_some()
+        || state.pending_external_edit
+        || state.pending_push_edit.is_some()
 }
 
-/// Returns the next UI timer deadline (e.g., toast expiry or animation tick), or `None` when
-/// no timer is active. `TuiState` clears toasts on user interaction rather than on a timer,
-/// so idle states always return `None` to allow an infinite OS block.
-const fn ui_timer_deadline(_state: &TuiState) -> Option<Instant> {
-    None
+/// Returns the next UI timer deadline (`which-key` leader expiry), or `None` when
+/// no timer is active so idle states perform a true infinite OS block (0.0% CPU).
+fn ui_timer_deadline(state: &TuiState) -> Option<Instant> {
+    state.leader.map(|l| l.expiry(WHICH_KEY_TIMEOUT))
 }
 
 /// Computes the earliest wakeup deadline for the event loop, or `None` when completely idle.
@@ -500,6 +577,14 @@ mod tests {
         // Even right after a render, a clean UI with no timer must return None.
         pacer.mark_rendered(now);
         assert_eq!(next_loop_deadline(false, &pacer, None, now), None);
+
+        // Active which-key leader returns exact expiry deadline without polling.
+        let mut with_leader = state;
+        with_leader.leader = Some(bitefoundry_tui_chrome::LeaderState::new('g', now));
+        assert_eq!(
+            ui_timer_deadline(&with_leader),
+            Some(now + WHICH_KEY_TIMEOUT)
+        );
     }
 
     #[test]

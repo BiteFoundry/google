@@ -26,6 +26,7 @@ pub enum ButtonId {
     Refresh,
     OpenInBrowser,
     ToggleComments,
+    ToggleZoom,
     OpenThemePicker,
     OpenHelp,
     OpenSearch,

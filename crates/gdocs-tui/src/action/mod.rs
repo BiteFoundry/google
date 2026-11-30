@@ -1,16 +1,30 @@
 //! Keyboard (with Korean 2-beolsik IME normalization) and full `bitefoundry-tui-mouse`
 //! interaction dispatcher.
 
+mod dispatch;
 mod mouse;
 
 pub use mouse::handle_mouse_event;
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::layout::Position;
+use std::time::Instant;
 
-use crate::hitmap::{ButtonId, ScrollId};
+use bitefoundry_tui_chrome::{ConfirmOutcome, LeaderState};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use crate::actions_registry::{GdocsActionId, GDOCS_ACTIONS};
 use crate::ime::{is_actionable_key, normalize_ime_key, printable_text_char};
-use crate::state::{FocusPane, OverlayState, PaletteCommand, TuiState};
+use crate::state::{OverlayState, TuiState};
+
+pub(crate) use dispatch::{
+    adjust_scroll, execute_action, handle_button_click, open_doc_by_id, scroll_at_position,
+    set_scroll,
+};
+
+use dispatch::{
+    activate_focused, cycle_tab, move_focused, scroll_focused_edge, scroll_half_page,
+    scroll_preview, toggle_comments, toggle_mouse_capture, toggle_zoom, trigger_external_edit,
+    trigger_open_in_browser, trigger_refresh,
+};
 
 /// Outcome returned by keyboard/mouse handlers instructing the event loop on side effects.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -19,7 +33,8 @@ pub struct ActionOutcome {
     pub dirty: bool,
     /// When `Some(enabled)`, toggle host terminal mouse capture (`?1003h` / `?1003l`).
     pub toggle_mouse_capture: Option<bool>,
-    /// Extracted plain text from a completed buffer drag selection (copied via `arboard` + OSC 52).
+    /// Extracted plain text from a completed buffer drag selection or yank chord
+    /// (copied via `arboard` + OSC 52).
     pub copied_text: Option<String>,
 }
 
@@ -42,7 +57,15 @@ pub fn handle_key_event(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcom
         return toggle_mouse_capture(state);
     }
 
-    // Global `Ctrl+C` exits immediately.
+    // Cancel active drag selection on any key press.
+    state.drag_selection.clear();
+
+    // Highest priority: destructive confirmation modal (`Shift+Y` only; `Ctrl+C`/`Esc`/`n` cancel).
+    if state.pending_confirm.is_some() {
+        return handle_confirm_key(state, raw_key);
+    }
+
+    // Global `Ctrl+C` exits immediately (when no confirm modal is intercepting it).
     if norm_for_global.modifiers.contains(KeyModifiers::CONTROL)
         && matches!(
             norm_for_global.code,
@@ -50,17 +73,12 @@ pub fn handle_key_event(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcom
         )
     {
         state.should_quit = true;
-        return ActionOutcome {
-            dirty: true,
-            ..ActionOutcome::default()
-        };
+        return dirty();
     }
 
-    // Cancel active drag selection on any key press.
-    state.drag_selection.clear();
-
-    // Dispatch to open overlay first.
+    // Dispatch to open overlay next.
     if state.overlay.is_open() {
+        state.leader = None;
         return handle_overlay_key(state, raw_key);
     }
 
@@ -72,6 +90,7 @@ pub fn handle_key_event(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcom
     if key.modifiers.contains(KeyModifiers::CONTROL)
         && matches!(key.code, KeyCode::Char('t') | KeyCode::Char('T'))
     {
+        state.leader = None;
         state.open_theme_picker();
         return dirty();
     }
@@ -81,6 +100,7 @@ pub fn handle_key_event(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcom
         && matches!(key.code, KeyCode::Char('k') | KeyCode::Char('K'))
         && !state.onboarding
     {
+        state.leader = None;
         state.open_command_palette();
         return dirty();
     }
@@ -90,6 +110,7 @@ pub fn handle_key_event(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcom
         && matches!(key.code, KeyCode::Char('f') | KeyCode::Char('F'))
         && !state.onboarding
     {
+        state.leader = None;
         state.open_search();
         return dirty();
     }
@@ -113,9 +134,47 @@ pub fn handle_key_event(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcom
         };
     }
 
+    // Pending `which-key` leader chord resolution (`g` Go / `y` Yank).
+    let now = Instant::now();
+    state.expire_leader(now);
+    if let Some(leader) = state.leader.take() {
+        return handle_leader_followup(state, leader, key);
+    }
+
+    // `Ctrl+D` / `Ctrl+U` half-page reader/preview scroll (including Korean `Ctrl+ㅇ` / `Ctrl+ㅕ`).
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return match key.code {
+            KeyCode::Char('d') | KeyCode::Char('D') => {
+                scroll_half_page(state, true);
+                dirty()
+            }
+            KeyCode::Char('u') | KeyCode::Char('U') => {
+                scroll_half_page(state, false);
+                dirty()
+            }
+            _ => ActionOutcome::default(),
+        };
+    }
+
     match key.code {
         KeyCode::Char('q') | KeyCode::Char('Q') => {
             state.should_quit = true;
+            dirty()
+        }
+        KeyCode::Esc => {
+            if state.zoomed_pane.take().is_some() {
+                state.toast = Some("Pane unzoomed".to_string());
+                dirty()
+            } else {
+                ActionOutcome::default()
+            }
+        }
+        KeyCode::Char('z') | KeyCode::Char('Z') => {
+            toggle_zoom(state);
+            dirty()
+        }
+        KeyCode::Char('e') | KeyCode::Char('E') => {
+            trigger_external_edit(state);
             dirty()
         }
         KeyCode::Char('?') => {
@@ -156,12 +215,18 @@ pub fn handle_key_event(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcom
             state.focus = state
                 .focus
                 .next(state.show_comments, state.metrics.narrow_mode);
+            if state.zoomed_pane.is_some() {
+                state.zoomed_pane = Some(state.focus);
+            }
             dirty()
         }
         KeyCode::BackTab => {
             state.focus = state
                 .focus
                 .prev(state.show_comments, state.metrics.narrow_mode);
+            if state.zoomed_pane.is_some() {
+                state.zoomed_pane = Some(state.focus);
+            }
             dirty()
         }
         KeyCode::Down | KeyCode::Char('j') => {
@@ -172,6 +237,15 @@ pub fn handle_key_event(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcom
             move_focused(state, -1);
             dirty()
         }
+        // `Shift+J` / `Shift+K` (and Korean `Shift+ㅓ` / `Shift+ㅏ`) scroll reader preview directly.
+        KeyCode::Char('J') => {
+            scroll_preview(state, 3);
+            dirty()
+        }
+        KeyCode::Char('K') => {
+            scroll_preview(state, -3);
+            dirty()
+        }
         KeyCode::PageDown => {
             move_focused(state, 10);
             dirty()
@@ -180,12 +254,17 @@ pub fn handle_key_event(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcom
             move_focused(state, -10);
             dirty()
         }
-        KeyCode::Home | KeyCode::Char('g') => {
+        KeyCode::Home => {
             scroll_focused_edge(state, true);
             dirty()
         }
         KeyCode::End | KeyCode::Char('G') => {
             scroll_focused_edge(state, false);
+            dirty()
+        }
+        // `g` / `y` start a `which-key` leader chord (Korean `ㅎ` -> `g`, `ㅛ` -> `y`).
+        KeyCode::Char(ch @ ('g' | 'y')) if GDOCS_ACTIONS.is_leader(ch, state.focus) => {
+            state.leader = Some(LeaderState::new(ch, now));
             dirty()
         }
         KeyCode::Enter => {
@@ -194,6 +273,54 @@ pub fn handle_key_event(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcom
         }
         _ => ActionOutcome::default(),
     }
+}
+
+fn handle_confirm_key(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcome {
+    let outcome = match state.pending_confirm.as_ref() {
+        Some(confirm) => confirm.spec.handle_key(raw_key),
+        None => return ActionOutcome::default(),
+    };
+    match outcome {
+        ConfirmOutcome::Confirmed => {
+            if let Some(confirm) = state.pending_confirm.take() {
+                state.pending_push_edit = Some(confirm.edit);
+                state.toast = Some("Pushing edit to Google Docs…".to_string());
+            }
+            dirty()
+        }
+        ConfirmOutcome::Cancelled => {
+            state.pending_confirm = None;
+            state.toast = Some("Edit cancelled".to_string());
+            dirty()
+        }
+        ConfirmOutcome::Ignored => ActionOutcome::default(),
+    }
+}
+
+fn handle_leader_followup(
+    state: &mut TuiState,
+    leader: LeaderState,
+    key: KeyEvent,
+) -> ActionOutcome {
+    if key.code == KeyCode::Esc {
+        return dirty();
+    }
+    let has_non_shift = key.modifiers.intersects(
+        KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER | KeyModifiers::META,
+    );
+    if !has_non_shift {
+        if let KeyCode::Char(ch) = key.code {
+            let chord = ch.to_ascii_lowercase();
+            if let Some(action_id) =
+                GDOCS_ACTIONS.resolve_leader_chord(leader.leader, chord, state.focus)
+            {
+                return execute_action(state, action_id);
+            }
+            state.toast = Some(format!("Unknown chord: {}{}", leader.leader, ch));
+            return dirty();
+        }
+    }
+    dirty()
 }
 
 fn handle_overlay_key(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcome {
@@ -210,7 +337,7 @@ fn handle_overlay_key(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcome 
     let mut preview_theme: Option<String> = None;
     let mut confirm_theme: Option<String> = None;
     let mut open_doc_id: Option<String> = None;
-    let mut exec_cmd: Option<PaletteCommand> = None;
+    let mut exec_action: Option<GdocsActionId> = None;
     let mut search_refresh: Option<String> = None;
 
     match &mut overlay {
@@ -327,7 +454,7 @@ fn handle_overlay_key(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcome 
             }
         },
         OverlayState::CommandPalette { query, selected } => {
-            let cmds = TuiState::filtered_commands(query);
+            let cmds = GDOCS_ACTIONS.palette_items(state.focus, query);
             match key.code {
                 KeyCode::Esc => keep = false,
                 KeyCode::Up => *selected = selected.saturating_sub(1),
@@ -338,7 +465,7 @@ fn handle_overlay_key(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcome 
                 }
                 KeyCode::Enter => {
                     if let Some(cmd) = cmds.get(*selected) {
-                        exec_cmd = Some(cmd.id);
+                        exec_action = Some(cmd.id);
                     }
                     keep = false;
                 }
@@ -388,245 +515,10 @@ fn handle_overlay_key(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcome 
     if let Some(doc_id) = open_doc_id {
         open_doc_by_id(state, &doc_id);
     }
-    if let Some(cmd) = exec_cmd {
-        return execute_palette_command(state, cmd);
+    if let Some(action_id) = exec_action {
+        return execute_action(state, action_id);
     }
     dirty()
-}
-
-pub(crate) fn handle_button_click(state: &mut TuiState, btn: ButtonId) -> ActionOutcome {
-    match btn {
-        ButtonId::Refresh => {
-            trigger_refresh(state);
-            dirty()
-        }
-        ButtonId::OpenInBrowser => {
-            trigger_open_in_browser(state);
-            dirty()
-        }
-        ButtonId::ToggleComments => {
-            toggle_comments(state);
-            dirty()
-        }
-        ButtonId::OpenThemePicker => {
-            state.open_theme_picker();
-            dirty()
-        }
-        ButtonId::OpenHelp => {
-            state.open_help();
-            dirty()
-        }
-        ButtonId::OpenSearch => {
-            state.open_search();
-            dirty()
-        }
-        ButtonId::OpenCommandPalette => {
-            state.open_command_palette();
-            dirty()
-        }
-        ButtonId::LaunchDemo => {
-            state.load_demo_workspace();
-            state.toast = Some("Interactive demo loaded".to_string());
-            dirty()
-        }
-        ButtonId::ToggleMouse => toggle_mouse_capture(state),
-    }
-}
-
-pub(crate) fn execute_palette_command(state: &mut TuiState, cmd: PaletteCommand) -> ActionOutcome {
-    match cmd {
-        PaletteCommand::Refresh => {
-            trigger_refresh(state);
-            dirty()
-        }
-        PaletteCommand::ToggleComments => {
-            toggle_comments(state);
-            dirty()
-        }
-        PaletteCommand::OpenThemePicker => {
-            state.open_theme_picker();
-            dirty()
-        }
-        PaletteCommand::OpenSearch => {
-            state.open_search();
-            dirty()
-        }
-        PaletteCommand::NextTab => {
-            cycle_tab(state, 1);
-            dirty()
-        }
-        PaletteCommand::ToggleMouseCapture => toggle_mouse_capture(state),
-        PaletteCommand::ResetPaneWidths => {
-            state.left_width_override = None;
-            state.right_width_override = None;
-            state.toast = Some("Reset pane widths".to_string());
-            dirty()
-        }
-        PaletteCommand::OpenInBrowser => {
-            trigger_open_in_browser(state);
-            dirty()
-        }
-        PaletteCommand::OpenHelp => {
-            state.open_help();
-            dirty()
-        }
-        PaletteCommand::Quit => {
-            state.should_quit = true;
-            dirty()
-        }
-    }
-}
-
-fn trigger_refresh(state: &mut TuiState) {
-    state.pending_refresh = true;
-    state.toast = Some("Refreshing…".to_string());
-}
-
-fn trigger_open_in_browser(state: &mut TuiState) {
-    if let Some(doc) = state.active_doc.as_ref() {
-        let url = doc.web_view_link.trim();
-        if !url.is_empty() {
-            state.pending_open_url = Some(url.to_string());
-            state.toast = Some(format!("Opening {}", doc.title));
-        } else {
-            state.toast = Some("No browser URL available for this document".to_string());
-        }
-    } else {
-        state.toast = Some("No active document to open".to_string());
-    }
-}
-
-pub(crate) fn toggle_mouse_capture(state: &mut TuiState) -> ActionOutcome {
-    let enabled = state.hover.toggle_capture();
-    state.toast = Some(if enabled {
-        "Mouse capture ON".to_string()
-    } else {
-        "Mouse capture OFF (native terminal selection)".to_string()
-    });
-    ActionOutcome {
-        dirty: true,
-        toggle_mouse_capture: Some(enabled),
-        copied_text: None,
-    }
-}
-
-fn toggle_comments(state: &mut TuiState) {
-    state.show_comments = !state.show_comments;
-    if state.show_comments && state.metrics.narrow_mode {
-        state.focus = FocusPane::Comments;
-    } else if !state.show_comments && state.focus == FocusPane::Comments {
-        state.focus = FocusPane::Reader;
-    }
-}
-
-fn cycle_tab(state: &mut TuiState, delta: isize) {
-    let tab_count = state.active_doc.as_ref().map_or(0, |d| d.tabs.len());
-    if tab_count <= 1 {
-        return;
-    }
-    let cur = state.active_tab_idx as isize;
-    let next = (cur + delta).rem_euclid(tab_count as isize) as usize;
-    state.select_tab(next);
-}
-
-fn move_focused(state: &mut TuiState, delta: isize) {
-    match state.focus {
-        FocusPane::Docs => {
-            if state.docs.is_empty() {
-                return;
-            }
-            let next = (state.active_doc_idx as isize + delta)
-                .clamp(0, (state.docs.len() - 1) as isize) as usize;
-            if next != state.active_doc_idx {
-                state.select_doc(next);
-            }
-        }
-        FocusPane::Outline => {
-            let count = state.active_doc.as_ref().map_or(0, |d| d.sections.len());
-            if count == 0 {
-                return;
-            }
-            let next =
-                (state.active_section_idx as isize + delta).clamp(0, (count - 1) as isize) as usize;
-            state.jump_to_section(next);
-        }
-        FocusPane::Reader => adjust_scroll(state, ScrollId::Reader, delta),
-        FocusPane::Comments => adjust_scroll(state, ScrollId::Comments, delta),
-    }
-}
-
-fn scroll_focused_edge(state: &mut TuiState, top: bool) {
-    match state.focus {
-        FocusPane::Reader => {
-            state.reader_scroll = if top { 0 } else { usize::MAX };
-            state.clamp_scrolls();
-        }
-        FocusPane::Comments => {
-            state.comments_scroll = if top { 0 } else { usize::MAX };
-            state.clamp_scrolls();
-        }
-        FocusPane::Docs => {
-            if !state.docs.is_empty() {
-                let idx = if top { 0 } else { state.docs.len() - 1 };
-                state.select_doc(idx);
-            }
-        }
-        FocusPane::Outline => {
-            let count = state.active_doc.as_ref().map_or(0, |d| d.sections.len());
-            if count > 0 {
-                state.jump_to_section(if top { 0 } else { count - 1 });
-            }
-        }
-    }
-}
-
-fn activate_focused(state: &mut TuiState) {
-    match state.focus {
-        FocusPane::Docs => state.select_doc(state.active_doc_idx),
-        FocusPane::Outline => state.jump_to_section(state.active_section_idx),
-        FocusPane::Reader | FocusPane::Comments => {}
-    }
-}
-
-pub(crate) fn scroll_at_position(state: &mut TuiState, pos: Position, delta: isize) {
-    if state.metrics.comments_area.contains(pos) {
-        adjust_scroll(state, ScrollId::Comments, delta);
-    } else if state.metrics.left_area.contains(pos) {
-        adjust_scroll(state, ScrollId::Docs, delta);
-    } else {
-        adjust_scroll(state, ScrollId::Reader, delta);
-    }
-}
-
-pub(crate) fn adjust_scroll(state: &mut TuiState, id: ScrollId, delta: isize) {
-    let cur = match id {
-        ScrollId::Docs => state.docs_scroll,
-        ScrollId::Reader => state.reader_scroll,
-        ScrollId::Comments => state.comments_scroll,
-    };
-    let next = if delta < 0 {
-        cur.saturating_sub(delta.unsigned_abs())
-    } else {
-        cur.saturating_add(delta as usize)
-    };
-    set_scroll(state, id, next);
-}
-
-pub(crate) fn set_scroll(state: &mut TuiState, id: ScrollId, offset: usize) {
-    match id {
-        ScrollId::Docs => state.docs_scroll = offset,
-        ScrollId::Reader => state.reader_scroll = offset,
-        ScrollId::Comments => state.comments_scroll = offset,
-    }
-    state.clamp_scrolls();
-}
-
-pub(crate) fn open_doc_by_id(state: &mut TuiState, doc_id: &str) {
-    if let Some(idx) = state.docs.iter().position(|d| d.doc_id == doc_id) {
-        state.select_doc(idx);
-    } else if !state.demo_mode {
-        state.pending_doc_load = Some((doc_id.to_string(), None));
-    }
 }
 
 pub(crate) fn dirty() -> ActionOutcome {

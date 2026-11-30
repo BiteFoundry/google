@@ -7,8 +7,10 @@ use crate::palette::EditorialPalette;
 
 pub use bitefoundry_tui_chrome::{
     centered_modal_rect, clear_box_area, draw_rounded_frame, format_thousands, middle_truncate,
-    paint_vertical_divider, render_responsive_keycap_hints, render_section_header, truncate_width,
-    wrap_plain_text, FrameHeader, FrameHint, FrameStyles, FrameTab,
+    paint_vertical_divider, render_confirm_modal, render_responsive_keycap_hints,
+    render_section_header, render_which_key_for_leader, truncate_width, wrap_plain_text,
+    ConfirmFriction, ConfirmOutcome, ConfirmSpec, FrameHeader, FrameHint, FrameStyles, FrameTab,
+    IconSet, LeaderState, ASCII_ICONS, UNICODE_ICONS, WHICH_KEY_TIMEOUT,
 };
 
 /// Renders RTT's ultra-clean bare single-cell `│` scrollbar thumb via `bitefoundry-tui-mouse`.

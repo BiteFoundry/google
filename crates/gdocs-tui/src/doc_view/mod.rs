@@ -10,9 +10,10 @@ use gdocs_core::DocDetail;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
-use crate::chrome::{render_hairline_scrollbar, truncate_width};
+use crate::chrome::{render_hairline_scrollbar, truncate_width, IconSet};
 use crate::hitmap::{HitTarget, ScrollId};
 use crate::palette::EditorialPalette;
 use crate::state::TuiState;
@@ -74,6 +75,7 @@ pub fn render_doc_view(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         doc,
         state.active_tab_idx,
         &state.palette,
+        state.icons,
         state
             .hover
             .capture_enabled
@@ -91,7 +93,7 @@ pub fn render_doc_view(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         return;
     }
 
-    let compiled = compile_doc_lines(doc, usize::from(content_w), &state.palette);
+    let compiled = compile_doc_lines(doc, usize::from(content_w), &state.palette, state.icons);
     let total_lines = compiled.lines.len();
     let viewport_rows = usize::from(body_h);
     state.metrics.reader_content_len = total_lines;
@@ -166,7 +168,36 @@ fn paint_line(
     }
 }
 
-fn compile_doc_lines(doc: &DocDetail, max_w: usize, palette: &EditorialPalette) -> CompiledDoc {
+/// Compiles a [`DocDetail`]'s Markdown into styled Ratatui [`Line`] slices for non-interactive
+/// `-p` / `--print` and `--pager` rendering.
+#[must_use]
+pub fn compile_doc_to_ratatui_lines(
+    doc: &DocDetail,
+    max_w: usize,
+    palette: &EditorialPalette,
+    icons: IconSet,
+) -> Vec<Line<'static>> {
+    let compiled = compile_doc_lines(doc, max_w, palette, icons);
+    compiled
+        .lines
+        .into_iter()
+        .map(|line| {
+            let spans: Vec<Span<'static>> = line
+                .segments
+                .into_iter()
+                .map(|seg| Span::styled(seg.text, seg.style))
+                .collect();
+            Line::from(spans)
+        })
+        .collect()
+}
+
+fn compile_doc_lines(
+    doc: &DocDetail,
+    max_w: usize,
+    palette: &EditorialPalette,
+    icons: IconSet,
+) -> CompiledDoc {
     let mut lines: Vec<RenderedLine> = Vec::new();
     let mut section_line_map: Vec<(usize, usize)> = Vec::new();
 
@@ -314,7 +345,7 @@ fn compile_doc_lines(doc: &DocDetail, max_w: usize, palette: &EditorialPalette) 
         }
 
         if let Some((indent_cols, marker, marker_style, is_numbered, rest)) =
-            parse_list_line(raw, palette)
+            parse_list_line(raw, palette, icons)
         {
             let prefix_w = indent_cols + UnicodeWidthStr::width(marker.as_str());
             let inner_w = max_w.saturating_sub(prefix_w).max(8);
@@ -376,7 +407,7 @@ fn compile_doc_lines(doc: &DocDetail, max_w: usize, palette: &EditorialPalette) 
     if let Some(hint) = doc.compact_hint.as_deref() {
         lines.push(RenderedLine::empty());
         lines.push(RenderedLine::plain(
-            truncate_width(&format!("ℹ {hint}"), max_w),
+            truncate_width(&format!("{} {hint}", icons.info), max_w),
             palette.badge_warn(),
         ));
     }
@@ -412,6 +443,7 @@ fn parse_heading_line(trimmed: &str) -> Option<(u8, &str)> {
 fn parse_list_line<'a>(
     raw: &'a str,
     palette: &EditorialPalette,
+    icons: IconSet,
 ) -> Option<(usize, String, Style, bool, &'a str)> {
     let leading_spaces = raw.bytes().take_while(|&b| b == b' ').count();
     let rest = &raw[leading_spaces..];
@@ -421,7 +453,7 @@ fn parse_list_line<'a>(
     {
         return Some((
             leading_spaces,
-            "☑ ".to_string(),
+            format!("{} ", icons.check_on),
             palette.badge_ok(),
             false,
             body,
@@ -430,7 +462,7 @@ fn parse_list_line<'a>(
     if let Some(body) = rest.strip_prefix("- [ ] ") {
         return Some((
             leading_spaces,
-            "☐ ".to_string(),
+            format!("{} ", icons.check_off),
             palette.muted(),
             false,
             body,
@@ -438,9 +470,12 @@ fn parse_list_line<'a>(
     }
     if let Some(body) = rest.strip_prefix("- ").or_else(|| rest.strip_prefix("* ")) {
         let (glyph, style) = if leading_spaces >= 2 {
-            ("◦ ", palette.sub_accent())
+            (
+                if icons.is_ascii() { "- " } else { "◦ " },
+                palette.sub_accent(),
+            )
         } else {
-            ("• ", palette.accent())
+            (if icons.is_ascii() { "* " } else { "• " }, palette.accent())
         };
         return Some((leading_spaces, glyph.to_string(), style, false, body));
     }

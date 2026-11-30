@@ -1,13 +1,19 @@
-//! Core TUI state machine (`TuiState`, `FocusPane`, `OverlayState`, `CommandEntry`).
+//! Core TUI state machine (`TuiState`, `FocusPane`, `OverlayState`, `PendingConfirm`).
+
+use std::time::Instant;
 
 use bitefoundry_theme::{
     detect_terminal_tier, TerminalBrightness, TerminalColorTier, ThemeCatalog, ThemePickerLayout,
     ThemePickerState,
 };
+use bitefoundry_tui_chrome::{ConfirmSpec, IconSet, LeaderState, WHICH_KEY_TIMEOUT};
 use bitefoundry_tui_mouse::{
     ClickTracker, DragSelectionState, HoverState, LinkHitMap, PaneDividerDrag, ScrollbarDrag,
 };
-use gdocs_core::{DemoWorkspace, DocComment, DocDetail, DocSearchHit, DocSummary, ParseOptions};
+use gdocs_core::{
+    compute_unified_diff, DemoWorkspace, DocComment, DocDetail, DocSearchHit, DocSummary,
+    ParseOptions,
+};
 use ratatui::layout::Rect;
 
 use crate::hitmap::{DividerId, HitMap, ScrollId};
@@ -78,82 +84,68 @@ impl FocusPane {
     }
 }
 
-/// Command palette action identifier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PaletteCommand {
-    Refresh,
-    ToggleComments,
-    OpenThemePicker,
-    OpenSearch,
-    NextTab,
-    ToggleMouseCapture,
-    ResetPaneWidths,
-    OpenInBrowser,
-    OpenHelp,
-    Quit,
+/// Pending external-editor Markdown push awaiting confirmation or execution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingDocEdit {
+    pub doc_id: String,
+    pub tab_id: Option<String>,
+    pub doc_title: String,
+    pub prev_revision_id: String,
+    pub updated_markdown: String,
+    pub added_lines: usize,
+    pub removed_lines: usize,
 }
 
-/// A single entry displayed in the `Ctrl+K` Command Palette.
-#[derive(Debug, Clone, Copy)]
-pub struct CommandEntry {
-    pub id: PaletteCommand,
-    pub label: &'static str,
-    pub shortcut: &'static str,
+/// Active intentional-friction confirmation modal and its deferred edit payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingConfirm {
+    pub spec: ConfirmSpec,
+    pub edit: PendingDocEdit,
 }
 
-/// Built-in commands surfaced by the `Ctrl+K` Command Palette.
-pub const PALETTE_COMMANDS: &[CommandEntry] = &[
-    CommandEntry {
-        id: PaletteCommand::Refresh,
-        label: "Refresh documents from Google Drive",
-        shortcut: "r",
-    },
-    CommandEntry {
-        id: PaletteCommand::OpenSearch,
-        label: "Search documents (local FTS5 / CJK)",
-        shortcut: "/",
-    },
-    CommandEntry {
-        id: PaletteCommand::ToggleComments,
-        label: "Toggle comments sidebar",
-        shortcut: "c",
-    },
-    CommandEntry {
-        id: PaletteCommand::OpenThemePicker,
-        label: "Switch color theme (16 presets)",
-        shortcut: "Ctrl+T",
-    },
-    CommandEntry {
-        id: PaletteCommand::NextTab,
-        label: "Switch document tab",
-        shortcut: "]",
-    },
-    CommandEntry {
-        id: PaletteCommand::ToggleMouseCapture,
-        label: "Toggle terminal mouse capture",
-        shortcut: "Alt+M",
-    },
-    CommandEntry {
-        id: PaletteCommand::ResetPaneWidths,
-        label: "Reset pane divider widths",
-        shortcut: "0",
-    },
-    CommandEntry {
-        id: PaletteCommand::OpenInBrowser,
-        label: "Open active document in browser",
-        shortcut: "o",
-    },
-    CommandEntry {
-        id: PaletteCommand::OpenHelp,
-        label: "Show keyboard & mouse help",
-        shortcut: "?",
-    },
-    CommandEntry {
-        id: PaletteCommand::Quit,
-        label: "Quit gdocs",
-        shortcut: "q",
-    },
-];
+/// Builds a destructive `Shift+Y` confirmation modal with structured blast-radius metadata
+/// for pushing an external `$EDITOR` Markdown edit to Google Docs.
+#[must_use]
+pub fn build_edit_confirm(doc: &DocDetail, updated_markdown: String) -> PendingConfirm {
+    let diff = compute_unified_diff(&doc.markdown, &updated_markdown);
+    let mut added_lines = 0usize;
+    let mut removed_lines = 0usize;
+    for line in diff.lines() {
+        if line.starts_with('+') && !line.starts_with("+++") {
+            added_lines += 1;
+        } else if line.starts_with('-') && !line.starts_with("---") {
+            removed_lines += 1;
+        }
+    }
+
+    let rev_display = if doc.revision_id.trim().is_empty() {
+        "(latest)"
+    } else {
+        doc.revision_id.as_str()
+    };
+    let spec = ConfirmSpec::destructive(
+        "Push Markdown Edit to Google Docs",
+        "Apply external editor changes to the remote Google Doc? This overwrites the current tab body.",
+    )
+    .with_blast_radius("Document", &doc.title)
+    .with_blast_radius("Doc ID", &doc.doc_id)
+    .with_blast_radius("Revision", rev_display)
+    .with_blast_radius("Diff", format!("+{added_lines} / -{removed_lines} lines"));
+
+    let tab_id = (!doc.tab_id.trim().is_empty()).then(|| doc.tab_id.clone());
+    PendingConfirm {
+        spec,
+        edit: PendingDocEdit {
+            doc_id: doc.doc_id.clone(),
+            tab_id,
+            doc_title: doc.title.clone(),
+            prev_revision_id: doc.revision_id.clone(),
+            updated_markdown,
+            added_lines,
+            removed_lines,
+        },
+    }
+}
 
 /// Active modal overlay, if any.
 #[derive(Debug, Clone, Default)]
@@ -226,6 +218,12 @@ pub struct TuiState {
     pub active_section_idx: usize,
     pub active_comment_idx: usize,
     pub focus: FocusPane,
+    /// When `Some(pane)`, that pane occupies the full inner frame area (`z` / `Esc`).
+    pub zoomed_pane: Option<FocusPane>,
+    /// Active pending leader-key chord (`g` Go / `y` Yank) for the `which-key` popup.
+    pub leader: Option<LeaderState>,
+    /// Active destructive confirmation modal (requires `Shift+Y` to confirm).
+    pub pending_confirm: Option<PendingConfirm>,
     pub show_comments: bool,
     pub left_width_override: Option<u16>,
     pub right_width_override: Option<u16>,
@@ -235,7 +233,11 @@ pub struct TuiState {
     pub overlay: OverlayState,
     pub onboarding: bool,
     pub demo_mode: bool,
+    /// When `true`, blocks remote write actions such as `$EDITOR` push.
+    pub read_only: bool,
     pub account_label: String,
+    /// Resolved Unicode or 7-bit ASCII icon table (`--no-nerd-fonts` / `BITEFOUNDRY_ASCII=1`).
+    pub icons: IconSet,
     pub theme_id: String,
     pub palette: EditorialPalette,
     pub theme_catalog: ThemeCatalog,
@@ -251,7 +253,7 @@ pub struct TuiState {
     pub metrics: LayoutMetrics,
     pub toast: Option<String>,
     pub should_quit: bool,
-    /// Pending OSC 52 escape sequence to flush to terminal stdout after drag copy.
+    /// Pending OSC 52 escape sequence to flush to terminal stdout after drag/yank copy.
     pub pending_osc52: Option<String>,
     /// Pending URL to open via system browser (`open::that`).
     pub pending_open_url: Option<String>,
@@ -263,6 +265,10 @@ pub struct TuiState {
     pub pending_search_query: Option<String>,
     /// Pending confirmed theme ID to persist to `config.toml`.
     pub pending_theme_save: Option<String>,
+    /// Pending external `$VISUAL`/`$EDITOR` launch handled by `runner.rs`.
+    pub pending_external_edit: bool,
+    /// Confirmed external-editor Markdown push queued for `runner.rs`.
+    pub pending_push_edit: Option<PendingDocEdit>,
     /// Offline demo backing workspace when `demo_mode == true`.
     pub demo_workspace: Option<DemoWorkspace>,
 }
@@ -339,6 +345,9 @@ impl TuiState {
             active_section_idx: 0,
             active_comment_idx: 0,
             focus: FocusPane::Reader,
+            zoomed_pane: None,
+            leader: None,
+            pending_confirm: None,
             show_comments: false,
             left_width_override: None,
             right_width_override: None,
@@ -348,7 +357,9 @@ impl TuiState {
             overlay: OverlayState::None,
             onboarding,
             demo_mode,
+            read_only: demo_mode || onboarding || account_label.eq_ignore_ascii_case("public"),
             account_label,
+            icons: IconSet::unicode(),
             theme_id,
             palette,
             theme_catalog,
@@ -370,6 +381,8 @@ impl TuiState {
             pending_refresh: false,
             pending_search_query: None,
             pending_theme_save: None,
+            pending_external_edit: false,
+            pending_push_edit: None,
             demo_workspace: None,
         }
     }
@@ -542,23 +555,29 @@ impl TuiState {
         };
     }
 
+    /// Returns `true` when external editing is blocked (read-only, demo, onboarding, or public).
+    #[must_use]
+    pub fn is_edit_read_only(&self) -> bool {
+        self.read_only
+            || self.demo_mode
+            || self.onboarding
+            || self.account_label.eq_ignore_ascii_case("public")
+    }
+
+    /// Expires `self.leader` if [`WHICH_KEY_TIMEOUT`] has elapsed, returning `true` if cleared.
+    pub fn expire_leader(&mut self, now: Instant) -> bool {
+        if let Some(leader) = self.leader {
+            if leader.is_expired(now, WHICH_KEY_TIMEOUT) {
+                self.leader = None;
+                return true;
+            }
+        }
+        false
+    }
+
     /// Opens the `?` Help modal.
     pub fn open_help(&mut self) {
         self.overlay = OverlayState::Help { scroll: 0 };
-    }
-
-    /// Computes filtered Command Palette entries matching `query`.
-    #[must_use]
-    pub fn filtered_commands(query: &str) -> Vec<&'static CommandEntry> {
-        let needle = query.trim().to_lowercase();
-        PALETTE_COMMANDS
-            .iter()
-            .filter(|cmd| {
-                needle.is_empty()
-                    || cmd.label.to_lowercase().contains(&needle)
-                    || cmd.shortcut.to_lowercase().contains(&needle)
-            })
-            .collect()
     }
 
     /// Runs an in-memory search across demo docs or loaded summaries.

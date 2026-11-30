@@ -6,7 +6,7 @@ use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 use unicode_width::UnicodeWidthStr;
 
-use crate::chrome::{format_thousands, truncate_width};
+use crate::chrome::{format_thousands, truncate_width, IconSet};
 use crate::hitmap::{ButtonId, HitMap, HitTarget};
 use crate::palette::EditorialPalette;
 
@@ -25,12 +25,14 @@ fn doc_type_chip(doc: &DocDetail, palette: &EditorialPalette) -> (&'static str, 
 /// (tinted type chip + Document Title + clickable Tab pills + metadata + Docs Blue CTA button).
 ///
 /// Returns the number of rows consumed by the header (including its signature two-tone divider).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_reader_header(
     buf: &mut Buffer,
     area: Rect,
     doc: &DocDetail,
     active_tab_idx: usize,
     palette: &EditorialPalette,
+    icons: IconSet,
     hover_pos: Option<Position>,
     hitmap: &mut HitMap,
 ) -> u16 {
@@ -162,8 +164,8 @@ pub(crate) fn render_reader_header(
             format_thousands(doc.char_count),
             est_mins
         );
-        let open_label = " ↗ Open [o] ";
-        let open_w = UnicodeWidthStr::width(open_label);
+        let open_label = format!(" {} Open [o] ", icons.link);
+        let open_w = UnicodeWidthStr::width(open_label.as_str());
         let has_link = !doc.web_view_link.trim().is_empty();
 
         if has_link && max_w >= open_w + 12 {
@@ -186,7 +188,7 @@ pub(crate) fn render_reader_header(
             } else {
                 palette.brand_pill()
             };
-            buf.set_stringn(btn_x, next_y, open_label, open_w, btn_style);
+            buf.set_stringn(btn_x, next_y, &open_label, open_w, btn_style);
             hitmap.push(btn_rect, HitTarget::Button(ButtonId::OpenInBrowser));
         } else {
             let fit = truncate_width(&meta_base, max_w);

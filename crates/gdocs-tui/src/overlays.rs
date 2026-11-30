@@ -8,6 +8,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
+use crate::actions_registry::GDOCS_ACTIONS;
 use crate::chrome::{centered_modal_rect, clear_box_area, truncate_width};
 use crate::hitmap::{ButtonId, HitTarget};
 use crate::state::{OverlayState, TuiState};
@@ -38,12 +39,8 @@ pub fn render_onboarding(frame: &mut Frame, inner: Rect, state: &mut TuiState) {
         }
     };
 
-    put(
-        buf,
-        &mut row,
-        "▤ gdocs — Google Docs in your terminal",
-        p.accent(),
-    );
+    let title_line = format!("{} gdocs — Google Docs in your terminal", state.icons.doc);
+    put(buf, &mut row, &title_line, p.accent());
     put(buf, &mut row, &"━".repeat(w.min(40)), p.brand_rule());
     row = row.saturating_add(1);
 
@@ -238,7 +235,11 @@ fn render_search_modal(
             } else {
                 p.primary()
             };
-            let prefix = if is_sel { "▸ " } else { "  " };
+            let prefix = if is_sel {
+                format!("{} ", state.icons.chevron_right)
+            } else {
+                "  ".to_string()
+            };
             let line_txt = format!("{prefix}{}  [{}]", hit.title, hit.source);
             let fit = truncate_width(&line_txt, w);
             let pad = w.saturating_sub(UnicodeWidthStr::width(fit.as_str()));
@@ -264,8 +265,8 @@ fn render_command_palette_modal(
     selected: usize,
     state: &mut TuiState,
 ) {
-    let commands = TuiState::filtered_commands(query);
-    let modal = centered_modal_rect(area, 62, 16);
+    let commands = GDOCS_ACTIONS.palette_items(state.focus, query);
+    let modal = centered_modal_rect(area, 62, 18);
     clear_box_area(frame.buffer_mut(), modal);
     state.hitmap.push(modal, HitTarget::OverlayBody(modal));
 
@@ -314,10 +315,14 @@ fn render_command_palette_modal(
         } else {
             p.primary()
         };
-        let sc = format!("[{}]", cmd.shortcut);
+        let sc = format!("[{}]", cmd.keys.join(" "));
         let sc_w = UnicodeWidthStr::width(sc.as_str());
         let label_budget = w.saturating_sub(sc_w + 3).max(4);
-        let prefix = if is_sel { "▸ " } else { "  " };
+        let prefix = if is_sel {
+            format!("{} ", state.icons.chevron_right)
+        } else {
+            "  ".to_string()
+        };
         let left = truncate_width(&format!("{prefix}{}", cmd.label), label_budget);
         let pad = w.saturating_sub(UnicodeWidthStr::width(left.as_str()) + sc_w + 1);
         let row_text = format!("{left}{}{sc} ", " ".repeat(pad));
@@ -336,7 +341,7 @@ fn render_command_palette_modal(
 }
 
 fn render_help_modal(frame: &mut Frame, area: Rect, scroll: usize, state: &mut TuiState) {
-    let modal = centered_modal_rect(area, 64, 22);
+    let modal = centered_modal_rect(area, 68, 24);
     clear_box_area(frame.buffer_mut(), modal);
     state.hitmap.push(modal, HitTarget::OverlayBody(modal));
 
@@ -357,42 +362,30 @@ fn render_help_modal(frame: &mut Frame, area: Rect, scroll: usize, state: &mut T
         return;
     }
 
-    let rows: &[(&str, &str)] = &[
-        ("Navigation", ""),
-        ("  j / k · ↑ / ↓", "Scroll active pane or move selection"),
-        (
-            "  Tab / Shift+Tab",
-            "Cycle focus (Docs → Outline → Reader → Comments)",
-        ),
-        ("  [ / ]", "Switch previous / next document tab"),
-        ("  Enter", "Open selected doc or jump to outline section"),
-        ("  r", "Refresh documents from Google Drive"),
-        ("  c", "Toggle Comments sidebar"),
-        ("  /  or  Ctrl+F", "Search documents (FTS5 + Korean/CJK)"),
-        ("  Ctrl+K", "Open Command Palette"),
-        ("  Ctrl+T", "Open live Theme Picker (16 presets)"),
-        ("  o", "Open active document in web browser"),
-        ("  0", "Reset dragged pane widths to default"),
-        ("  q / Esc", "Close modal or quit gdocs"),
-        ("Mouse & IME", ""),
-        (
-            "  Click",
-            "Select doc, outline heading, tab pill, or inline link",
-        ),
-        ("  Drag Reader", "Select text & copy via Clipboard + OSC 52"),
-        (
-            "  Drag Divider",
-            "Resize panes (double-click divider to reset)",
-        ),
-        (
-            "  Alt+M",
-            "Toggle mouse capture for native terminal selection",
-        ),
-        (
-            "  한글 두벌식",
-            "Command shortcuts work under Korean IME (ㅂ→q, ㄱ→r, ㅐ→o, ㅊ→c)",
-        ),
-    ];
+    let mut rows: Vec<(String, String)> = Vec::new();
+    for (group, actions) in GDOCS_ACTIONS.help_groups() {
+        rows.push((group.to_string(), String::new()));
+        for act in actions {
+            rows.push((format!("  {}", act.keys.join(" ")), act.label.to_string()));
+        }
+    }
+    rows.push(("Mouse & IME".to_string(), String::new()));
+    rows.push((
+        "  Click".to_string(),
+        "Select doc, outline heading, tab pill, or inline link".to_string(),
+    ));
+    rows.push((
+        "  Drag Reader".to_string(),
+        "Select text & copy via Clipboard + OSC 52".to_string(),
+    ));
+    rows.push((
+        "  Drag Divider".to_string(),
+        "Resize panes (double-click divider to reset)".to_string(),
+    ));
+    rows.push((
+        "  한글 두벌식".to_string(),
+        "Shortcuts work under Korean IME (ㅋ→z, ㅎ→g, ㅛ→y, ㄷ→e, ㅂ→q)".to_string(),
+    ));
 
     let body_h = usize::from(inner.height.saturating_sub(1));
     let w = usize::from(inner.width);
@@ -420,7 +413,10 @@ fn render_help_modal(frame: &mut Frame, area: Rect, scroll: usize, state: &mut T
     buf.set_stringn(
         inner.x.saturating_add(1),
         footer_y,
-        truncate_width("Esc / ? / Click outside to close", w.saturating_sub(1)),
+        truncate_width(
+            "↑/↓ Scroll · Esc / ? / Click outside to close",
+            w.saturating_sub(1),
+        ),
         w.saturating_sub(1),
         p.muted(),
     );

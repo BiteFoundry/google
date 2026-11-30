@@ -305,6 +305,10 @@ async fn readonly_service_blocks_all_live_mutations_but_allows_dry_run() {
         .replace_doc_text(DEMO_DOC_SPEC_ID, None, "BiteFoundry", "BF", None, false)
         .await
         .is_err());
+    assert!(svc
+        .replace_doc_markdown(DEMO_DOC_SPEC_ID, None, "# Updated", None, false)
+        .await
+        .is_err());
 
     // dry_run still previews cleanly
     let preview = svc
@@ -313,6 +317,15 @@ async fn readonly_service_blocks_all_live_mutations_but_allows_dry_run() {
         .unwrap();
     assert!(!preview.applied);
     assert!(preview.dry_run.is_some());
+
+    let replace_preview = svc
+        .replace_doc_markdown(DEMO_DOC_SPEC_ID, None, "# Updated Title\nBody", None, true)
+        .await
+        .unwrap();
+    assert!(!replace_preview.applied);
+    let dry = replace_preview.dry_run.expect("dry run payload");
+    assert!(dry.requests_count >= 2);
+    assert!(dry.unified_diff.contains("+# Updated Title"));
 }
 
 #[test]

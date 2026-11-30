@@ -56,6 +56,18 @@ struct Cli {
     #[arg(long, global = true)]
     read_only: bool,
 
+    /// Render document as styled ANSI text to stdout without entering the TUI.
+    #[arg(short = 'p', long = "print", global = true)]
+    print: bool,
+
+    /// Pipe styled ANSI document output through `$PAGER` (implies `--print`).
+    #[arg(long, global = true)]
+    pager: bool,
+
+    /// Use strictly 7-bit ASCII icons instead of Unicode symbols.
+    #[arg(long, global = true)]
+    no_nerd_fonts: bool,
+
     /// Force opening a direct document URL/ID in the interactive editorial TUI.
     #[arg(long)]
     tui: bool,
@@ -113,6 +125,9 @@ async fn main() -> Result<()> {
         theme: cli.theme,
         json: cli.json,
         read_only: cli.read_only,
+        print: cli.print,
+        pager: cli.pager,
+        no_nerd_fonts: cli.no_nerd_fonts,
     };
 
     if let Some(command) = cli.command {
@@ -135,6 +150,20 @@ async fn main() -> Result<()> {
     }
 
     if let Some(target) = cli.target {
+        if !ctx.json && (ctx.print || ctx.pager) {
+            let service = build_service_or_public(&ctx, false)?;
+            let doc = service
+                .get_doc(
+                    &target,
+                    &ParseOptions {
+                        full: true,
+                        ..ParseOptions::default()
+                    },
+                )
+                .await?;
+            gdocs_tui::print_doc_ansi(&doc, ctx.theme.as_deref(), ctx.pager, ctx.no_nerd_fonts)?;
+            return Ok(());
+        }
         if !ctx.json && (cli.tui || std::io::stdout().is_terminal()) {
             let service = build_service_or_public(&ctx, false)?;
             let initial_doc = service
@@ -151,6 +180,7 @@ async fn main() -> Result<()> {
                 account: ctx.account,
                 theme: ctx.theme,
                 read_only: ctx.read_only,
+                no_nerd_fonts: ctx.no_nerd_fonts,
                 initial_doc: Some(initial_doc),
             };
             return gdocs_tui::run_tui(launch, Some(service)).await;
@@ -168,6 +198,25 @@ async fn main() -> Result<()> {
         .await;
     }
 
+    if !ctx.json && (ctx.print || ctx.pager) {
+        let service = build_service(&ctx, false)?;
+        let docs = service.list_docs(None, false, None, 1).await?;
+        let first = docs
+            .first()
+            .ok_or_else(|| anyhow::anyhow!("No Google Docs available to print"))?;
+        let doc = service
+            .get_doc(
+                &first.doc_id,
+                &ParseOptions {
+                    full: true,
+                    ..ParseOptions::default()
+                },
+            )
+            .await?;
+        gdocs_tui::print_doc_ansi(&doc, ctx.theme.as_deref(), ctx.pager, ctx.no_nerd_fonts)?;
+        return Ok(());
+    }
+
     let service = if ctx.demo || ctx.public {
         Some(build_service(&ctx, false)?)
     } else {
@@ -178,6 +227,7 @@ async fn main() -> Result<()> {
         account: ctx.account,
         theme: ctx.theme,
         read_only: ctx.read_only,
+        no_nerd_fonts: ctx.no_nerd_fonts,
         initial_doc: None,
     };
     gdocs_tui::run_tui(launch, service).await
@@ -320,5 +370,16 @@ mod tests {
                 ..
             })) if s == "auto"
         ));
+
+        let demo_print = Cli::try_parse_from(["gdocs", "--demo", "-p", "--no-nerd-fonts"]).unwrap();
+        assert!(demo_print.demo);
+        assert!(demo_print.print);
+        assert!(demo_print.no_nerd_fonts);
+        assert!(!demo_print.pager);
+
+        let get_pager = Cli::try_parse_from(["gdocs", "get", "doc-123", "-p", "--pager"]).unwrap();
+        assert!(get_pager.print);
+        assert!(get_pager.pager);
+        assert!(matches!(get_pager.command, Some(Command::Get(_))));
     }
 }

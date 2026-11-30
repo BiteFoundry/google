@@ -31,6 +31,9 @@ pub struct GlobalContext {
     pub theme: Option<String>,
     pub json: bool,
     pub read_only: bool,
+    pub print: bool,
+    pub pager: bool,
+    pub no_nerd_fonts: bool,
 }
 
 #[derive(Debug, Args)]

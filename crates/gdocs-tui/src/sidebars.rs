@@ -42,7 +42,8 @@ pub fn render_left_sidebar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     render_outline_section(buf, outline_area, state);
 }
 
-fn render_docs_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
+/// Renders the `Documents` list section (used in the left sidebar or full-screen when zoomed).
+pub fn render_docs_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     if area.height < 2 {
         return;
     }
@@ -109,7 +110,8 @@ fn render_docs_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
             } else {
                 state.palette.star()
             };
-            buf.set_stringn(cx, y, "★ ", 2, star_style);
+            let star_glyph = if state.icons.is_ascii() { "* " } else { "★ " };
+            buf.set_stringn(cx, y, star_glyph, 2, star_style);
             cx = cx.saturating_add(2);
             rem_w = rem_w.saturating_sub(2);
         }
@@ -141,7 +143,8 @@ fn render_docs_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     }
 }
 
-fn render_outline_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
+/// Renders the `Outline` heading section (used in the left sidebar or full-screen when zoomed).
+pub fn render_outline_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     if area.height < 2 {
         return;
     }
@@ -297,7 +300,7 @@ pub fn render_right_comments(buf: &mut Buffer, area: Rect, state: &mut TuiState)
         comment_idx: usize,
         kind: CommentLineKind,
         text: String,
-        badge: Option<(&'static str, bool)>,
+        badge: Option<(String, bool)>,
     }
     enum CommentLineKind {
         Header,
@@ -308,12 +311,13 @@ pub fn render_right_comments(buf: &mut Buffer, area: Rect, state: &mut TuiState)
         Blank,
     }
 
+    let reply_prefix = if state.icons.is_ascii() { ">" } else { "↳" };
     let mut lines: Vec<CommentLine> = Vec::new();
     for (c_idx, cmt) in state.comments.iter().enumerate() {
         let badge = if cmt.resolved {
-            ("✓ resolved", true)
+            (format!("{} resolved", state.icons.success), true)
         } else {
-            ("● open", false)
+            (format!("{} open", state.icons.active_dot), false)
         };
         lines.push(CommentLine {
             comment_idx: c_idx,
@@ -343,7 +347,7 @@ pub fn render_right_comments(buf: &mut Buffer, area: Rect, state: &mut TuiState)
             lines.push(CommentLine {
                 comment_idx: c_idx,
                 kind: CommentLineKind::ReplyAuthor,
-                text: format!("↳ {}", reply.author),
+                text: format!("{reply_prefix} {}", reply.author),
                 badge: None,
             });
             for rline in wrap_plain_text(&reply.content, inner_w.saturating_sub(2).max(4)) {
@@ -382,7 +386,10 @@ pub fn render_right_comments(buf: &mut Buffer, area: Rect, state: &mut TuiState)
 
         match line.kind {
             CommentLineKind::Header => {
-                let (badge_txt, resolved) = line.badge.unwrap_or(("", false));
+                let (badge_txt, resolved) = line
+                    .badge
+                    .as_ref()
+                    .map_or(("", false), |(s, r)| (s.as_str(), *r));
                 let badge_w = UnicodeWidthStr::width(badge_txt);
                 let author_budget = inner_w.saturating_sub(badge_w + 1).max(4);
                 let author = truncate_width(&line.text, author_budget);

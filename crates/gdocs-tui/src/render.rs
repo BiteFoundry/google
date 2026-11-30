@@ -7,14 +7,18 @@ use ratatui::style::Style;
 use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
+use crate::actions_registry::{leader_title, responsive_hint_tiers, GDOCS_ACTIONS};
 use crate::chrome::{
-    draw_rounded_frame, middle_truncate, paint_vertical_divider, render_responsive_keycap_hints,
-    truncate_width, FrameHeader, FrameHint,
+    draw_rounded_frame, middle_truncate, paint_vertical_divider, render_confirm_modal,
+    render_responsive_keycap_hints, render_which_key_for_leader, truncate_width, FrameHeader,
+    FrameHint,
 };
 use crate::doc_view::render_doc_view;
 use crate::hitmap::{ButtonId, DividerId, HitTarget};
 use crate::overlays::{render_onboarding, render_overlay};
-use crate::sidebars::{render_left_sidebar, render_right_comments};
+use crate::sidebars::{
+    render_docs_section, render_left_sidebar, render_outline_section, render_right_comments,
+};
 use crate::state::{FocusPane, TuiState};
 
 const MIN_VIEWPORT_W: u16 = 40;
@@ -57,7 +61,9 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
         None
     };
 
-    if state.onboarding {
+    let title_prefix = format!("{} gdocs", state.icons.doc);
+
+    let workspace_inner = if state.onboarding {
         let hints = vec![
             FrameHint {
                 key: "Ctrl+T".to_string(),
@@ -73,7 +79,7 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
             },
         ];
         let header = FrameHeader {
-            title_prefix: "▤ gdocs",
+            title_prefix: title_prefix.as_str(),
             mode_badge: None,
             tabs: &[],
             hints: &hints,
@@ -90,16 +96,30 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
             HitTarget::Button,
         );
         render_onboarding(frame, inner, state);
+        inner
     } else {
-        let (mode_label, mode_style) = if state.demo_mode {
-            (" ◆ Demo ".to_string(), state.palette.warn_pill())
+        let (base_mode_label, mode_style) = if state.demo_mode {
+            (
+                format!(" {} Demo ", state.icons.bullet),
+                state.palette.warn_pill(),
+            )
         } else if state.account_label.eq_ignore_ascii_case("public") {
-            (" ○ Public ".to_string(), state.palette.ok_pill())
+            let dot = if state.icons.is_ascii() { "o" } else { "○" };
+            (format!(" {dot} Public "), state.palette.ok_pill())
         } else {
             (
-                format!(" ● {} ", state.account_label),
+                format!(" {} {} ", state.icons.active_dot, state.account_label),
                 state.palette.brand_pill(),
             )
+        };
+        let mode_label = if state.zoomed_pane.is_some() {
+            format!(
+                "{} · {} ZOOM ",
+                base_mode_label.trim_end(),
+                state.icons.zoom
+            )
+        } else {
+            base_mode_label
         };
 
         let comment_label = if state.comments.is_empty() {
@@ -107,7 +127,16 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
         } else {
             format!("Comments ({})", state.unresolved_comment_count())
         };
-        let hints = vec![
+        let mut hints = Vec::with_capacity(5);
+        if state.zoomed_pane.is_some() {
+            hints.push(FrameHint {
+                key: "z".to_string(),
+                label: "Unzoom".to_string(),
+                button: ButtonId::ToggleZoom,
+                active: true,
+            });
+        }
+        hints.extend([
             FrameHint {
                 key: "r".to_string(),
                 label: "Refresh".to_string(),
@@ -132,10 +161,10 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
                 button: ButtonId::OpenHelp,
                 active: false,
             },
-        ];
+        ]);
 
         let header = FrameHeader {
-            title_prefix: "▤ gdocs",
+            title_prefix: title_prefix.as_str(),
             mode_badge: Some((mode_label.as_str(), mode_style)),
             tabs: &[],
             hints: &hints,
@@ -152,13 +181,46 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
             HitTarget::Button,
         );
         render_workspace_panes(frame.buffer_mut(), inner, state);
-    }
+        inner
+    };
 
     // Status bar renders AFTER doc_view so hovered link URL reflects current frame links!
     render_status_bar(frame.buffer_mut(), status_area, state);
 
     // Floating modal overlay (guards CJK borders and clears background hitmap).
     render_overlay(frame, area, state);
+
+    // Contextual `which-key` leader popup card (`g` Go / `y` Yank) when no modal is open.
+    if !state.onboarding && !state.overlay.is_open() && state.pending_confirm.is_none() {
+        if let Some(leader) = state.leader {
+            let dock_area = if workspace_inner.is_empty() {
+                frame_area
+            } else {
+                workspace_inner
+            };
+            render_which_key_for_leader(
+                frame.buffer_mut(),
+                dock_area,
+                &GDOCS_ACTIONS,
+                leader.leader,
+                state.focus,
+                leader_title(leader.leader),
+                &state.palette.styles,
+            );
+        }
+    }
+
+    // Highest z-order: destructive confirmation modal (`Shift+Y` required).
+    if let Some(confirm) = state.pending_confirm.as_ref() {
+        state.hitmap.clear();
+        state.link_hits.clear();
+        let _ = render_confirm_modal(
+            frame.buffer_mut(),
+            area,
+            &confirm.spec,
+            &state.palette.styles,
+        );
+    }
 
     // Final pass: drag text selection highlight overlay.
     if let Some((pane, anchor, cursor)) = state.drag_selection.active_range() {
@@ -182,6 +244,32 @@ fn render_workspace_panes(buf: &mut Buffer, inner: Rect, state: &mut TuiState) {
 
     let narrow = inner.width < WIDE_BREAKPOINT;
     state.metrics.narrow_mode = narrow;
+
+    // Single-key pane zoom (`z` / `Esc`): allocate the entire inner frame to the zoomed pane.
+    if let Some(zoomed) = state.zoomed_pane {
+        state.metrics.left_width = 0;
+        state.metrics.right_width = 0;
+        state.metrics.left_area = Rect::ZERO;
+        state.metrics.reader_area = Rect::ZERO;
+        state.metrics.comments_area = Rect::ZERO;
+        match zoomed {
+            FocusPane::Docs => {
+                state.metrics.left_area = inner;
+                render_docs_section(buf, inner, state);
+            }
+            FocusPane::Outline => {
+                state.metrics.left_area = inner;
+                render_outline_section(buf, inner, state);
+            }
+            FocusPane::Reader => {
+                render_doc_view(buf, inner, state);
+            }
+            FocusPane::Comments => {
+                render_right_comments(buf, inner, state);
+            }
+        }
+        return;
+    }
 
     if narrow {
         state.metrics.left_width = 0;
@@ -321,31 +409,35 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     let y = area.y;
     let p = &state.palette;
 
-    // Right-aligned mouse toggle + widest-first responsive keycap-highlighted hints.
+    // Right-aligned mouse toggle + widest-first responsive keycap-highlighted hints
+    // derived from `GDOCS_ACTIONS` single-source-of-truth registry.
     let mouse_label = if state.hover.capture_enabled {
         "[Alt+M] Mouse:ON"
     } else {
         "[Alt+M] Mouse:OFF"
     };
+    let owned_tiers: Vec<Vec<(String, &'static str)>>;
+    let tier_slices: Vec<Vec<(&str, &str)>>;
+    let tier_refs: Vec<&[(&str, &str)]>;
+    let onboarding_sets: &[&[(&str, &str)]] = &[
+        &[("d", "Demo"), ("Ctrl+T", "Theme"), ("q", "Quit")],
+        &[("d", "Demo"), ("q", "Quit")],
+        &[("q", "Quit")],
+    ];
     let hint_sets: &[&[(&str, &str)]] = if state.onboarding {
-        &[
-            &[("d", "Demo"), ("Ctrl+T", "Theme"), ("q", "Quit")],
-            &[("d", "Demo"), ("q", "Quit")],
-            &[("q", "Quit")],
-        ]
+        onboarding_sets
     } else {
-        &[
-            &[
-                ("/", "Search"),
-                ("Ctrl+K", "Cmd"),
-                ("o", "Open"),
-                ("c", "Comments"),
-                ("q", "Quit"),
-            ],
-            &[("/", "Search"), ("Ctrl+K", "Cmd"), ("q", "Quit")],
-            &[("/", "Search"), ("q", "Quit")],
-            &[("q", "Quit")],
-        ]
+        owned_tiers = responsive_hint_tiers(state.focus);
+        tier_slices = owned_tiers
+            .iter()
+            .map(|tier| {
+                tier.iter()
+                    .map(|(k, lbl)| (k.as_str(), *lbl))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        tier_refs = tier_slices.iter().map(Vec::as_slice).collect();
+        &tier_refs
     };
 
     let mouse_w = u16::try_from(UnicodeWidthStr::width(mouse_label)).unwrap_or(0);
@@ -398,7 +490,8 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
 
     let status_detail = if let Some(url) = state.link_hits.hovered_url(state.hover.pos) {
         format!(
-            "↗ {}",
+            "{} {}",
+            state.icons.link,
             middle_truncate(url, avail.saturating_sub(badge.len() + 6).max(10))
         )
     } else if let Some(toast) = state.toast.as_deref() {

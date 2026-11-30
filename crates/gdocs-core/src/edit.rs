@@ -302,6 +302,51 @@ pub fn plan_replace_text(
     }
 }
 
+/// Plans replacing the entire body of a parsed Google Doc tab with updated Markdown.
+///
+/// Protects the trailing body newline at `body_end_utf16 - 1` and enforces optimistic locking
+/// via `writeControl.requiredRevisionId`.
+pub fn plan_replace_document(
+    parsed: &ParsedTab,
+    new_markdown: &str,
+    prev_revision_id: Option<&str>,
+) -> Result<EditPlan> {
+    let delete_start = 1usize;
+    let delete_end = clamp_delete_end(parsed.body_end_utf16, parsed.body_end_utf16);
+    let normalized = normalize_newlines(new_markdown);
+    let insert_md = normalized.trim_end_matches('\n').to_string();
+
+    let tab_opt = non_empty_tab(&parsed.summary.tab_id);
+    let mut requests = Vec::new();
+    if delete_start < delete_end {
+        requests.push(delete_content_range_req(delete_start, delete_end, tab_opt));
+    }
+    if !insert_md.is_empty() {
+        requests.extend(build_markdown_insert_requests(
+            &insert_md,
+            delete_start,
+            tab_opt,
+        ));
+    }
+
+    let before_clean = parsed.markdown.trim_end_matches('\n').to_string();
+    let unified_diff = compute_unified_diff(&before_clean, &insert_md);
+
+    Ok(EditPlan {
+        doc_id: parsed.doc_id.clone(),
+        tab_id: parsed.summary.tab_id.clone(),
+        prev_revision_id: resolve_revision(parsed, prev_revision_id),
+        summary: format!(
+            "Replace document body (UTF-16 {delete_start}..{delete_end}, {} UTF-16 units)",
+            utf16_len(&insert_md),
+        ),
+        before_excerpt: before_clean,
+        after_excerpt: insert_md,
+        unified_diff,
+        batch_requests: requests,
+    })
+}
+
 /// Applies an [`EditPlan`] remotely via `POST /v1/documents/{doc_id}:batchUpdate`.
 pub async fn apply_edit_plan(api: &GdocsApiClient, plan: &EditPlan) -> Result<EditResult> {
     let body = plan.build_batch_update_body();

@@ -32,8 +32,8 @@ pub use demo::{
 };
 pub use edit::{
     apply_edit_plan, clamp_delete_end, compute_unified_diff, plan_append_markdown, plan_create_doc,
-    plan_replace_section, plan_replace_text, safe_append_index, utf16_code_units, CreateDocPlan,
-    EditPlan,
+    plan_replace_document, plan_replace_section, plan_replace_text, safe_append_index,
+    utf16_code_units, CreateDocPlan, EditPlan,
 };
 pub use mcp::GdocsMcpHandler;
 pub use models::{

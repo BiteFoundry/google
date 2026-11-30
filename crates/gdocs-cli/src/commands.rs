@@ -223,6 +223,10 @@ pub async fn run_get(ctx: &GlobalContext, args: GetArgs) -> Result<()> {
     if ctx.json {
         return print_json(&json!(doc));
     }
+    if ctx.print || ctx.pager {
+        gdocs_tui::print_doc_ansi(&doc, ctx.theme.as_deref(), ctx.pager, ctx.no_nerd_fonts)?;
+        return Ok(());
+    }
     println!("# {} ({})", doc.title, doc.doc_id);
     if !doc.tab_id.is_empty() {
         println!("Tab: {} ({})", doc.tab_title, doc.tab_id);

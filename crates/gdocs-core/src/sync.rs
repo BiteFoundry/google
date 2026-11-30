@@ -10,7 +10,8 @@ use serde_json::Value;
 use crate::api::{GdocsApiClient, GOOGLE_DOC_MIME};
 use crate::demo::DemoWorkspace;
 use crate::edit::{
-    apply_edit_plan, plan_append_markdown, plan_create_doc, plan_replace_section, plan_replace_text,
+    apply_edit_plan, plan_append_markdown, plan_create_doc, plan_replace_document,
+    plan_replace_section, plan_replace_text,
 };
 use crate::models::{
     doc_web_view_link, CreateDocResult, DocComment, DocDetail, DocSearchHit, DocSection,
@@ -493,6 +494,32 @@ impl GdocsService {
             return Ok(plan.into_dry_run_result());
         }
         let api = self.require_live_api("replace_doc_text")?;
+        apply_edit_plan(api, &plan).await
+    }
+
+    /// Replaces the full Markdown body of a Google Doc tab (or previews via `dry_run = true`).
+    pub async fn replace_doc_markdown(
+        &self,
+        target: &str,
+        tab: Option<&str>,
+        new_markdown: &str,
+        prev_revision_id: Option<&str>,
+        dry_run: bool,
+    ) -> Result<EditResult> {
+        self.ensure_not_public("replace_doc_markdown")?;
+        if !dry_run {
+            self.ensure_writable("replace_doc_markdown")?;
+        }
+        let (doc_id, url_tab) = self.resolve_target(target)?;
+        let selected_tab = tab.or(url_tab.as_deref());
+        let raw = self.fetch_raw_document(&doc_id).await?;
+        let parsed = parse_raw_tab(&raw, selected_tab)?;
+        let plan = plan_replace_document(&parsed, new_markdown, prev_revision_id)?;
+
+        if dry_run {
+            return Ok(plan.into_dry_run_result());
+        }
+        let api = self.require_live_api("replace_doc_markdown")?;
         apply_edit_plan(api, &plan).await
     }
 

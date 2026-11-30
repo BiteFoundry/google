@@ -9,9 +9,10 @@ use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 
 use crate::action::{
-    adjust_scroll, dirty, execute_palette_command, handle_button_click, open_doc_by_id,
-    scroll_at_position, set_scroll, ActionOutcome,
+    adjust_scroll, dirty, execute_action, handle_button_click, open_doc_by_id, scroll_at_position,
+    set_scroll, ActionOutcome,
 };
+use crate::actions_registry::GDOCS_ACTIONS;
 use crate::hitmap::{DividerId, HitTarget};
 use crate::state::{FocusPane, OverlayState, TuiState};
 
@@ -84,6 +85,11 @@ pub fn handle_mouse_event(
             dirty: pos_changed,
             ..ActionOutcome::default()
         };
+    }
+
+    // 4.5. Destructive confirmation modal blocks background mouse clicks.
+    if state.pending_confirm.is_some() {
+        return ActionOutcome::default();
     }
 
     // 5. Theme Picker modal mouse interactions.
@@ -296,7 +302,7 @@ fn handle_other_overlay_mouse(
                         }
                     }
                     OverlayState::CommandPalette { query, .. } => {
-                        let cmds = TuiState::filtered_commands(query);
+                        let cmds = GDOCS_ACTIONS.palette_items(state.focus, query);
                         if let Some(cmd) = cmds.get(idx) {
                             exec_cmd = Some(cmd.id);
                         }
@@ -308,7 +314,7 @@ fn handle_other_overlay_mouse(
                     open_doc_by_id(state, &doc_id);
                 }
                 if let Some(cmd) = exec_cmd {
-                    return execute_palette_command(state, cmd);
+                    return execute_action(state, cmd);
                 }
                 dirty()
             }
@@ -331,7 +337,7 @@ fn handle_other_overlay_mouse(
                     *selected = (*selected + 1).min(hits.len() - 1);
                 }
                 OverlayState::CommandPalette { query, selected } => {
-                    let count = TuiState::filtered_commands(query).len();
+                    let count = GDOCS_ACTIONS.palette_items(state.focus, query).len();
                     if count > 0 {
                         *selected = (*selected + 1).min(count - 1);
                     }

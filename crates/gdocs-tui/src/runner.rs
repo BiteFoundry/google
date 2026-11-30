@@ -1,19 +1,24 @@
 //! Interactive terminal event loop (`run_tui`) with pre-raw-mode OSC 11 probing,
 //! DEC Mode 2026 synchronized rendering, `?1003h` hover capture, `Alt+M` live toggle,
-//! panic-safe teardown, and zero-idle redraws.
+//! panic-safe teardown, zero-wakeup OS-blocking [`EventReader`], [`FramePacer`] 100fps
+//! coalescing, and dual-bounded event batching.
 
 use std::io::{self, Write};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use bitefoundry_theme::{discover_app_themes, probe_terminal_brightness, DEFAULT_OSC11_TIMEOUT};
-use bitefoundry_tui_chrome::{draw_synchronized, install_panic_hook, TerminalGuard};
+use bitefoundry_tui_chrome::{
+    coalesce_pushed_event, draw_synchronized, earliest_deadline, install_panic_hook, EventReader,
+    FramePacer, TerminalGuard, BATCH_EVENT_CAP, BATCH_TIME_CAP,
+};
 use gdocs_core::{DocDetail, DocSummary, GdocsService, ParseOptions, GOOGLE_DOC_MIME};
 use google_core::{resolve_config_dir, GoogleConfig};
 use ratatui::backend::CrosstermBackend;
 use ratatui::buffer::Buffer;
-use ratatui::crossterm::event::{self, Event, MouseEvent, MouseEventKind};
+use ratatui::crossterm::event::Event;
 use ratatui::Terminal;
 
 use crate::action::{handle_key_event, handle_mouse_event};
@@ -174,16 +179,23 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
     let backend = CrosstermBackend::new(io::stdout());
     let mut terminal = Terminal::new(backend)?;
     terminal.clear()?;
+    let (_event_reader, event_rx) = EventReader::spawn_channel()?;
 
+    let mut pacer = FramePacer::default();
     let mut dirty = true;
     let mut last_buffer: Option<Buffer> = None;
+    let mut batch = Vec::with_capacity(64);
 
     while !state.should_quit {
         if dirty {
-            if draw_synchronized(&mut terminal, |f| render(f, &mut state))? {
-                last_buffer = Some(terminal.current_buffer_mut().clone());
+            let now = Instant::now();
+            if pacer.next_render_delay(now).is_none() || has_pending_io(&state) {
+                if draw_synchronized(&mut terminal, |f| render(f, &mut state))? {
+                    last_buffer = Some(terminal.current_buffer_mut().clone());
+                }
+                pacer.mark_rendered(Instant::now());
+                dirty = false;
             }
-            dirty = false;
         }
 
         // Handle pending side effects produced by keyboard/mouse actions.
@@ -300,39 +312,16 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
             }
         }
 
-        // Wait cleanly for next terminal event (zero idle CPU!).
-        if !event::poll(Duration::from_millis(50))? {
-            continue;
-        }
-
-        let first = event::read()?;
-        let mut batch = vec![first];
-        // Drain queued events and coalesce consecutive `MouseEventKind::Moved` storms.
-        while event::poll(Duration::from_millis(0))? {
-            let ev = event::read()?;
-            if matches!(
-                ev,
-                Event::Mouse(MouseEvent {
-                    kind: MouseEventKind::Moved,
-                    ..
-                })
-            ) && matches!(
-                batch.last(),
-                Some(Event::Mouse(MouseEvent {
-                    kind: MouseEventKind::Moved,
-                    ..
-                }))
-            ) {
-                if let Some(last) = batch.last_mut() {
-                    *last = ev;
-                }
-            } else {
-                batch.push(ev);
-            }
+        // Wait cleanly for next terminal event (true infinite OS block when idle -> 0.0% CPU).
+        let deadline = next_loop_deadline(dirty, &pacer, ui_timer_deadline(&state), Instant::now());
+        match wait_and_drain_batch(&event_rx, deadline, &mut batch) {
+            WaitResult::Events => {}
+            WaitResult::Timeout => continue,
+            WaitResult::Disconnected => break,
         }
 
         let now = Instant::now();
-        for ev in batch {
+        for ev in batch.drain(..) {
             match ev {
                 Event::Resize(_, _) => {
                     dirty = true;
@@ -356,6 +345,105 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WaitResult {
+    Events,
+    Timeout,
+    Disconnected,
+}
+
+fn has_pending_io(state: &TuiState) -> bool {
+    state.pending_refresh
+        || state.pending_doc_load.is_some()
+        || state.pending_search_query.is_some()
+}
+
+/// Returns the next UI timer deadline (e.g., toast expiry or animation tick), or `None` when
+/// no timer is active. `TuiState` clears toasts on user interaction rather than on a timer,
+/// so idle states always return `None` to allow an infinite OS block.
+const fn ui_timer_deadline(_state: &TuiState) -> Option<Instant> {
+    None
+}
+
+/// Computes the earliest wakeup deadline for the event loop, or `None` when completely idle.
+///
+/// When `dirty` is `true` and [`FramePacer`] is already ready (`next_render_deadline` is `None`),
+/// returns `Some(now)` so the loop never enters an infinite blocking `recv()` with a pending frame.
+fn next_loop_deadline(
+    dirty: bool,
+    pacer: &FramePacer,
+    ui_deadline: Option<Instant>,
+    now: Instant,
+) -> Option<Instant> {
+    let render_deadline = if dirty {
+        Some(pacer.next_render_deadline(now).unwrap_or(now))
+    } else {
+        None
+    };
+    earliest_deadline(render_deadline, ui_deadline)
+}
+
+fn wait_and_drain_batch(
+    event_rx: &Receiver<Event>,
+    deadline: Option<Instant>,
+    batch: &mut Vec<Event>,
+) -> WaitResult {
+    batch.clear();
+
+    let first = match deadline {
+        None => match event_rx.recv() {
+            Ok(ev) => ev,
+            Err(mpsc::RecvError) => return WaitResult::Disconnected,
+        },
+        Some(dl) => {
+            let wait = dl.saturating_duration_since(Instant::now());
+            if wait.is_zero() {
+                match event_rx.try_recv() {
+                    Ok(ev) => ev,
+                    Err(TryRecvError::Empty) => return WaitResult::Timeout,
+                    Err(TryRecvError::Disconnected) => return WaitResult::Disconnected,
+                }
+            } else {
+                match event_rx.recv_timeout(wait) {
+                    Ok(ev) => ev,
+                    Err(RecvTimeoutError::Timeout) => return WaitResult::Timeout,
+                    Err(RecvTimeoutError::Disconnected) => return WaitResult::Disconnected,
+                }
+            }
+        }
+    };
+
+    drain_batch_with_first(event_rx, first, batch, BATCH_TIME_CAP, BATCH_EVENT_CAP);
+    WaitResult::Events
+}
+
+/// Drains immediately available events from `event_rx` starting with `first`, coalescing
+/// consecutive `MouseEventKind::Moved` storms while enforcing both `time_cap` and `event_cap`
+/// across all drained events (including coalesced ones) so event storms never starve rendering.
+fn drain_batch_with_first(
+    event_rx: &Receiver<Event>,
+    first: Event,
+    batch: &mut Vec<Event>,
+    time_cap: Duration,
+    event_cap: usize,
+) -> usize {
+    let batch_start = Instant::now();
+    coalesce_pushed_event(batch, first);
+    let mut drained = 1usize;
+
+    while drained < event_cap && batch_start.elapsed() < time_cap {
+        match event_rx.try_recv() {
+            Ok(ev) => {
+                coalesce_pushed_event(batch, ev);
+                drained += 1;
+            }
+            Err(_) => break,
+        }
+    }
+
+    drained
+}
+
 fn apply_outcome(out: crate::action::ActionOutcome, guard: &TerminalGuard, dirty: &mut bool) {
     if out.dirty {
         *dirty = true;
@@ -367,5 +455,156 @@ fn apply_outcome(out: crate::action::ActionOutcome, guard: &TerminalGuard, dirty
         if let Ok(mut cb) = arboard::Clipboard::new() {
             let _ = cb.set_text(text);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bitefoundry_tui_chrome::FRAME_MIN_INTERVAL;
+    use ratatui::crossterm::event::{
+        KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    };
+
+    use super::*;
+
+    fn mouse_move(col: u16, row: u16) -> Event {
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    }
+
+    fn mouse_click(col: u16, row: u16) -> Event {
+        Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: col,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    }
+
+    #[test]
+    fn idle_state_returns_none_deadline_for_zero_wakeup_block() {
+        let mut pacer = FramePacer::default();
+        let state = TuiState::new_demo("editorial-light", None);
+        let now = Instant::now();
+
+        assert_eq!(ui_timer_deadline(&state), None);
+        assert_eq!(
+            next_loop_deadline(false, &pacer, ui_timer_deadline(&state), now),
+            None
+        );
+
+        // Even right after a render, a clean UI with no timer must return None.
+        pacer.mark_rendered(now);
+        assert_eq!(next_loop_deadline(false, &pacer, None, now), None);
+    }
+
+    #[test]
+    fn next_loop_deadline_combines_pacer_and_ui_timer_deadlines() {
+        let mut pacer = FramePacer::default();
+        let t0 = Instant::now();
+        pacer.mark_rendered(t0);
+
+        // Clean UI with an active toast/timer expiry returns that expiry.
+        let toast_expiry = t0 + Duration::from_millis(250);
+        assert_eq!(
+            next_loop_deadline(false, &pacer, Some(toast_expiry), t0),
+            Some(toast_expiry)
+        );
+
+        // Dirty UI within the pacer window chooses the earlier of pacer vs toast expiry.
+        let pacer_dl = t0 + FRAME_MIN_INTERVAL;
+        assert_eq!(
+            next_loop_deadline(true, &pacer, Some(toast_expiry), t0),
+            Some(pacer_dl)
+        );
+
+        let urgent_expiry = t0 + Duration::from_millis(3);
+        assert_eq!(
+            next_loop_deadline(true, &pacer, Some(urgent_expiry), t0),
+            Some(urgent_expiry)
+        );
+
+        // Dirty UI after the pacer interval has elapsed returns Some(now), never None.
+        let t_past = t0 + FRAME_MIN_INTERVAL + Duration::from_millis(2);
+        assert_eq!(next_loop_deadline(true, &pacer, None, t_past), Some(t_past));
+    }
+
+    #[test]
+    fn dual_bounded_batch_caps_hover_storms_and_coalesces_moves() {
+        let (tx, rx) = mpsc::channel();
+        // Queue more hover events than the configured event cap so coalescing is exercised
+        // alongside the hard drained-event cap.
+        let total = 200usize;
+        let cap = 64usize;
+        for i in 0..total {
+            tx.send(mouse_move(i as u16, 5)).unwrap();
+        }
+
+        let first = rx.recv().unwrap();
+        let mut batch = Vec::new();
+        let drained = drain_batch_with_first(&rx, first, &mut batch, BATCH_TIME_CAP, cap);
+
+        // Cap counted every drained event (including coalesced moves), preventing render starvation.
+        assert_eq!(drained, cap);
+        assert_eq!(batch, vec![mouse_move((cap - 1) as u16, 5)]);
+
+        // Remaining events stay queued for the next frame.
+        let mut remaining = 0;
+        while rx.try_recv().is_ok() {
+            remaining += 1;
+        }
+        assert_eq!(remaining, total - cap);
+    }
+
+    #[test]
+    fn wait_and_drain_batch_handles_events_timeout_and_disconnect() {
+        let (tx, rx) = mpsc::channel();
+        let mut batch = Vec::new();
+
+        // Expired deadline on empty channel returns Timeout immediately.
+        let past = Instant::now();
+        assert_eq!(
+            wait_and_drain_batch(&rx, Some(past), &mut batch),
+            WaitResult::Timeout
+        );
+        assert!(batch.is_empty());
+
+        // Short future deadline times out cleanly.
+        let soon = Instant::now() + Duration::from_millis(5);
+        assert_eq!(
+            wait_and_drain_batch(&rx, Some(soon), &mut batch),
+            WaitResult::Timeout
+        );
+
+        // Coalesces consecutive moves while preserving click, key, and resize events.
+        let click = mouse_click(10, 4);
+        let key = Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        let resize = Event::Resize(120, 40);
+        tx.send(mouse_move(1, 1)).unwrap();
+        tx.send(mouse_move(2, 2)).unwrap();
+        tx.send(click.clone()).unwrap();
+        tx.send(key.clone()).unwrap();
+        tx.send(resize.clone()).unwrap();
+
+        assert_eq!(
+            wait_and_drain_batch(&rx, None, &mut batch),
+            WaitResult::Events
+        );
+        assert_eq!(batch, vec![mouse_move(2, 2), click, key, resize]);
+
+        // Disconnected sender exits cleanly on both blocking and timed waits.
+        drop(tx);
+        assert_eq!(
+            wait_and_drain_batch(&rx, None, &mut batch),
+            WaitResult::Disconnected
+        );
+        assert_eq!(
+            wait_and_drain_batch(&rx, Some(Instant::now()), &mut batch),
+            WaitResult::Disconnected
+        );
     }
 }

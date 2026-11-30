@@ -15,7 +15,7 @@ axum = "0.8"
 base64 = "0.22"
 bitefoundry-runtime = { git = "https://github.com/BiteFoundry/bitefoundry-runtime", rev = "531d6d95ab0e912585a53573cd56f2fa508e873d" }
 bitefoundry-theme = { git = "https://github.com/BiteFoundry/bitefoundry-theme", rev = "6f5fdf49425cf64dcb73d7933ab1427428c6c827" }
-bitefoundry-tui-chrome = { git = "https://github.com/BiteFoundry/bitefoundry-tui-chrome", rev = "6ffc34adc7d486f2399b80ddb300399099d04b74" }
+bitefoundry-tui-chrome = { git = "https://github.com/BiteFoundry/bitefoundry-tui-chrome", rev = "5f56b4b9a2c979ac6e8182a9956f2ebbcc96bf50" }
 bitefoundry-tui-mouse = { git = "https://github.com/BiteFoundry/bitefoundry-tui-mouse", rev = "a33e362d5a7493818e39432fa5b0aabe18b3ffd1" }
 clap = { version = "4", features = ["derive"] }
 dirs = "6"
@@ -46,6 +46,9 @@ opt-level = 0
 debug = 0
 
 [profile.dev.build-override]
+opt-level = 3
+
+[profile.dev.package."*"]
 opt-level = 3
 
 [profile.release]

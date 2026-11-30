@@ -3,7 +3,7 @@
 //! Strict workspace DAG: `google-core <- gdocs-core <- gdocs-tui <- gdocs-cli`.
 //!
 //! Highlights:
-//! - Calm 4-step editorial contrast ladder via `bitefoundry-theme v0.4` (`editorial-auto`,
+//! - Calm 4-step editorial contrast ladder via `bitefoundry-theme v0.5` (`editorial-auto`,
 //!   `editorial-light`, `editorial-dark`, and all 16 built-in presets via `Ctrl+T`) with
 //!   pre-raw-mode OSC 11 terminal brightness auto-detection, native [`GDOCS_BRAND`] DNA,
 //!   and zero `Modifier::DIM`.
@@ -31,12 +31,12 @@ pub mod runner;
 pub mod sidebars;
 pub mod state;
 
-pub use action::{handle_key_event, handle_mouse_event, ActionOutcome};
+pub use action::{handle_key_event, handle_mouse_event, handle_paste_event, ActionOutcome};
 pub use actions_registry::{GdocsActionId, GDOCS_ACTIONS};
 pub use bitefoundry_theme::TerminalColorTier;
 pub use bitefoundry_tui_chrome::{
-    ConfirmFriction, ConfirmOutcome, ConfirmSpec, IconSet, LeaderState, ASCII_ICONS, UNICODE_ICONS,
-    WHICH_KEY_TIMEOUT,
+    ConfirmFriction, ConfirmModalLayout, ConfirmOutcome, ConfirmSpec, IconSet, LeaderState,
+    ASCII_ICONS, UNICODE_ICONS, WHICH_KEY_TIMEOUT,
 };
 pub use chrome::{clear_box_area, middle_truncate, truncate_width};
 pub use hitmap::{ButtonId, DividerId, HitMap, HitTarget, ScrollId};

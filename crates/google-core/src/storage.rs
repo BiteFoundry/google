@@ -1,18 +1,23 @@
-//! Shared SQLite WAL + FTS5 local cache storage with automatic CJK / short-query LIKE fallback.
+//! Shared SQLite WAL + 4-reader pool + FTS5 (`trigram` → `unicode61`) local cache storage
+//! backed by [`bitefoundry_sqlite`], with automatic CJK / short-query `LIKE` fallback.
 
-use std::fs;
 use std::path::Path;
 
-use bitefoundry_runtime::safe_text::escape_like;
-use rusqlite::{params, Connection, OptionalExtension};
+use bitefoundry_sqlite::{
+    build_contextual_snippet, build_fts5_query, ensure_fts5_table, escape_like, run_migrations,
+    should_use_like_fallback, user_version, ReadConnGuard, SqlitePool,
+};
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::error::Result;
+use crate::error::{GoogleError, Result};
+
+pub use bitefoundry_sqlite::{contains_cjk, FtsTokenizer};
 
 /// Current centralized SQLite schema version (`PRAGMA user_version`).
 pub const SCHEMA_VERSION: i64 = 1;
 
-const MIGRATION_V1: &str = r#"
+const MIGRATION_V1_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS drive_files (
     file_id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -48,17 +53,14 @@ CREATE TABLE IF NOT EXISTS sheet_tabs (
     synced_at INTEGER NOT NULL,
     PRIMARY KEY (spreadsheet_id, gid)
 );
-
-CREATE VIRTUAL TABLE IF NOT EXISTS drive_fts USING fts5(
-    resource_id UNINDEXED,
-    resource_kind UNINDEXED,
-    title,
-    body,
-    tokenize = 'unicode61'
-);
-
-PRAGMA user_version = 1;
 "#;
+
+const DRIVE_FTS_COLUMNS: &[&str] = &[
+    "resource_id UNINDEXED",
+    "resource_kind UNINDEXED",
+    "title",
+    "body",
+];
 
 /// Row in the shared `drive_files` cache table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,59 +113,86 @@ pub struct SearchHit {
     pub used_fallback_like: bool,
 }
 
-/// Shared local SQLite cache shared by `gdocs`, `gsheets`, and `gdrive`.
+/// Shared local SQLite cache shared by `gdocs`, `gsheets`, and `gdrive`, backed by
+/// [`bitefoundry_sqlite::SqlitePool`] (1 serialized writer + up to 4 concurrent WAL readers).
+#[derive(Debug, Clone)]
 pub struct GoogleStorage {
-    conn: Connection,
+    pool: SqlitePool,
+    fts_tokenizer: FtsTokenizer,
 }
 
 impl GoogleStorage {
     /// Opens (or creates) a WAL-mode SQLite cache database at `path` and applies migrations.
     pub fn open(path: &Path) -> Result<Self> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let conn = Connection::open(path)?;
-        Self::init_connection(conn)
+        let pool = SqlitePool::open(path).map_err(|err| GoogleError::Config(err.to_string()))?;
+        Self::init_pool(pool)
     }
 
     /// Opens an isolated in-memory SQLite database (useful for tests and `--demo` mode).
     pub fn open_in_memory() -> Result<Self> {
-        let conn = Connection::open_in_memory()?;
-        Self::init_connection(conn)
+        let pool =
+            SqlitePool::open_in_memory().map_err(|err| GoogleError::Config(err.to_string()))?;
+        Self::init_pool(pool)
     }
 
-    fn init_connection(conn: Connection) -> Result<Self> {
-        conn.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA busy_timeout = 5000;
-             PRAGMA foreign_keys = ON;",
-        )?;
+    fn init_pool(pool: SqlitePool) -> Result<Self> {
+        let fts_tokenizer = {
+            let mut conn = pool.write_conn();
+            run_migrations(
+                &mut conn,
+                &[(SCHEMA_VERSION, |tx| {
+                    tx.execute_batch(MIGRATION_V1_SQL)?;
+                    Ok(())
+                })],
+            )
+            .map_err(|err| GoogleError::Config(err.to_string()))?;
+            ensure_fts5_table(&conn, "drive_fts", DRIVE_FTS_COLUMNS, None, None)?
+        };
+        Ok(Self {
+            pool,
+            fts_tokenizer,
+        })
+    }
 
-        let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version < SCHEMA_VERSION {
-            conn.execute_batch(MIGRATION_V1)?;
-        }
+    fn read_conn(&self) -> Result<ReadConnGuard<'_>> {
+        self.pool
+            .read_conn()
+            .map_err(|err| GoogleError::Config(err.to_string()))
+    }
 
-        Ok(Self { conn })
+    /// Returns the underlying [`SqlitePool`].
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
+    /// Returns the active [`FtsTokenizer`] configured on `drive_fts`.
+    pub fn fts_tokenizer(&self) -> FtsTokenizer {
+        self.fts_tokenizer
+    }
+
+    /// Runs `PRAGMA optimize` and `PRAGMA shrink_memory` across the pool.
+    pub fn shrink_memory(&self) -> Result<()> {
+        self.pool
+            .shrink_memory()
+            .map_err(|err| GoogleError::Config(err.to_string()))
     }
 
     /// Returns the database's current `PRAGMA user_version`.
     pub fn schema_version(&self) -> Result<i64> {
-        Ok(self
-            .conn
-            .query_row("PRAGMA user_version", [], |row| row.get(0))?)
+        let conn = self.read_conn()?;
+        Ok(user_version(&conn)?)
     }
 
     /// Returns the active SQLite `PRAGMA journal_mode` string.
     pub fn journal_mode(&self) -> Result<String> {
-        Ok(self
-            .conn
-            .query_row("PRAGMA journal_mode", [], |row| row.get(0))?)
+        let conn = self.read_conn()?;
+        Ok(conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))?)
     }
 
     /// Inserts or updates a row in `drive_files`.
     pub fn upsert_drive_file(&self, file: &CachedDriveFile) -> Result<()> {
-        self.conn.execute(
+        let conn = self.pool.write_conn();
+        conn.execute(
             "INSERT INTO drive_files (
                 file_id, name, mime_type, parent_id, modified_time,
                 web_view_link, owners_json, starred, trashed, updated_at
@@ -196,8 +225,8 @@ impl GoogleStorage {
 
     /// Fetches a cached `drive_files` entry by `file_id`.
     pub fn get_drive_file(&self, file_id: &str) -> Result<Option<CachedDriveFile>> {
-        let row = self
-            .conn
+        let conn = self.read_conn()?;
+        let row = conn
             .query_row(
                 "SELECT file_id, name, mime_type, parent_id, modified_time,
                         web_view_link, owners_json, starred, trashed, updated_at
@@ -230,7 +259,8 @@ impl GoogleStorage {
         limit: usize,
     ) -> Result<Vec<CachedDriveFile>> {
         let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
-        let mut stmt = self.conn.prepare(
+        let conn = self.read_conn()?;
+        let mut stmt = conn.prepare(
             "SELECT file_id, name, mime_type, parent_id, modified_time,
                     web_view_link, owners_json, starred, trashed, updated_at
              FROM drive_files
@@ -265,7 +295,8 @@ impl GoogleStorage {
 
     /// Upserts a `doc_snapshots` entry and refreshes its `drive_fts` index atomically.
     pub fn upsert_doc_snapshot(&mut self, snap: &CachedDocSnapshot) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        let mut conn = self.pool.write_conn();
+        let tx = conn.transaction()?;
         tx.execute(
             "INSERT INTO doc_snapshots (
                 doc_id, tab_id, title, revision_id, markdown,
@@ -317,8 +348,8 @@ impl GoogleStorage {
         doc_id: &str,
         tab_id: &str,
     ) -> Result<Option<CachedDocSnapshot>> {
-        let row = self
-            .conn
+        let conn = self.read_conn()?;
+        let row = conn
             .query_row(
                 "SELECT doc_id, tab_id, title, revision_id, markdown,
                         sections_json, comments_json, char_count, synced_at
@@ -346,7 +377,8 @@ impl GoogleStorage {
     /// Lists cached `doc_snapshots` ordered by `synced_at` descending.
     pub fn list_doc_snapshots(&self, limit: usize) -> Result<Vec<CachedDocSnapshot>> {
         let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
-        let mut stmt = self.conn.prepare(
+        let conn = self.read_conn()?;
+        let mut stmt = conn.prepare(
             "SELECT doc_id, tab_id, title, revision_id, markdown,
                     sections_json, comments_json, char_count, synced_at
              FROM doc_snapshots
@@ -375,7 +407,8 @@ impl GoogleStorage {
 
     /// Upserts a row in `sheet_tabs`.
     pub fn upsert_sheet_tab(&self, tab: &CachedSheetTab) -> Result<()> {
-        self.conn.execute(
+        let conn = self.pool.write_conn();
+        conn.execute(
             "INSERT INTO sheet_tabs (
                 spreadsheet_id, gid, title, row_count, col_count, synced_at
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -398,7 +431,8 @@ impl GoogleStorage {
 
     /// Lists all cached tabs for a spreadsheet ordered by `gid`.
     pub fn list_sheet_tabs(&self, spreadsheet_id: &str) -> Result<Vec<CachedSheetTab>> {
-        let mut stmt = self.conn.prepare(
+        let conn = self.read_conn()?;
+        let mut stmt = conn.prepare(
             "SELECT spreadsheet_id, gid, title, row_count, col_count, synced_at
              FROM sheet_tabs
              WHERE spreadsheet_id = ?1
@@ -429,7 +463,8 @@ impl GoogleStorage {
         title: &str,
         body: &str,
     ) -> Result<()> {
-        let tx = self.conn.transaction()?;
+        let mut conn = self.pool.write_conn();
+        let tx = conn.transaction()?;
         tx.execute(
             "DELETE FROM drive_fts WHERE resource_id = ?1 AND resource_kind = ?2",
             params![resource_id, resource_kind],
@@ -445,15 +480,16 @@ impl GoogleStorage {
 
     /// Removes an entry from `drive_fts`.
     pub fn delete_fts_entry(&self, resource_id: &str, resource_kind: &str) -> Result<()> {
-        self.conn.execute(
+        let conn = self.pool.write_conn();
+        conn.execute(
             "DELETE FROM drive_fts WHERE resource_id = ?1 AND resource_kind = ?2",
             params![resource_id, resource_kind],
         )?;
         Ok(())
     }
 
-    /// Searches `drive_fts` with automatic `LIKE ... ESCAPE '\'` fallback for queries shorter than
-    /// 3 characters or CJK queries returning zero FTS5 hits.
+    /// Searches `drive_fts` with automatic `LIKE ... ESCAPE '\'` fallback for short queries,
+    /// `LIKE`-special wildcard characters, or CJK queries returning zero FTS5 hits.
     pub fn search_fts(
         &self,
         query: &str,
@@ -465,10 +501,8 @@ impl GoogleStorage {
             return Ok(Vec::new());
         }
 
-        let char_len = trimmed.chars().count();
-        let has_cjk = contains_cjk(trimmed);
-
-        if char_len < 3 || has_like_special_chars(trimmed) {
+        if should_use_like_fallback(trimmed, self.fts_tokenizer) || has_like_special_chars(trimmed)
+        {
             return self.search_like_fallback(trimmed, kind_filter, limit);
         }
 
@@ -477,7 +511,7 @@ impl GoogleStorage {
             return Ok(fts_hits);
         }
 
-        if has_cjk {
+        if contains_cjk(trimmed) {
             return self.search_like_fallback(trimmed, kind_filter, limit);
         }
 
@@ -494,7 +528,8 @@ impl GoogleStorage {
             return Ok(Vec::new());
         };
         let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
-        let mut stmt = self.conn.prepare(
+        let conn = self.read_conn()?;
+        let mut stmt = conn.prepare(
             "SELECT resource_id, resource_kind, title,
                     snippet(drive_fts, 3, '[', ']', '...', 18)
              FROM drive_fts
@@ -528,7 +563,8 @@ impl GoogleStorage {
         let escaped = escape_like(query);
         let pattern = format!("%{escaped}%");
         let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
-        let mut stmt = self.conn.prepare(
+        let conn = self.read_conn()?;
+        let mut stmt = conn.prepare(
             "SELECT resource_id, resource_kind, title, body
              FROM drive_fts
              WHERE (title LIKE ?1 ESCAPE '\\' OR body LIKE ?1 ESCAPE '\\')
@@ -541,7 +577,7 @@ impl GoogleStorage {
                 resource_id: r.get(0)?,
                 resource_kind: r.get(1)?,
                 title: r.get(2)?,
-                snippet: make_excerpt(&body, query, 120),
+                snippet: build_contextual_snippet(&body, query, 120),
                 used_fallback_like: true,
             })
         })?;
@@ -553,60 +589,6 @@ impl GoogleStorage {
     }
 }
 
-/// Builds a safe FTS5 `MATCH` query by quoting whitespace-delimited tokens.
-fn build_fts5_query(raw: &str) -> Option<String> {
-    let tokens: Vec<String> = raw
-        .split_whitespace()
-        .filter(|t| !t.is_empty())
-        .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
-        .collect();
-    if tokens.is_empty() {
-        None
-    } else {
-        Some(tokens.join(" "))
-    }
-}
-
-/// Returns `true` if `s` contains Hangul, CJK Unified Ideographs, Hiragana, or Katakana.
-pub fn contains_cjk(s: &str) -> bool {
-    s.chars().any(|ch| {
-        let c = ch as u32;
-        matches!(
-            c,
-            0x1100..=0x11FF
-                | 0x3040..=0x30FF
-                | 0x3130..=0x318F
-                | 0x3400..=0x4DBF
-                | 0x4E00..=0x9FFF
-                | 0xAC00..=0xD7AF
-                | 0xF900..=0xFAFF
-        )
-    })
-}
-
 fn has_like_special_chars(s: &str) -> bool {
     s.contains('%') || s.contains('_') || s.contains('\\')
-}
-
-fn make_excerpt(body: &str, needle: &str, max_chars: usize) -> String {
-    let lower_body = body.to_lowercase();
-    let lower_needle = needle.to_lowercase();
-    let start_byte = lower_body
-        .find(&lower_needle)
-        .map(|idx| {
-            // Walk back up to ~30 chars on UTF-8 char boundaries.
-            body[..idx]
-                .char_indices()
-                .rev()
-                .nth(30)
-                .map_or(0, |(b, _)| b)
-        })
-        .unwrap_or(0);
-    let slice = &body[start_byte..];
-    let excerpt: String = slice.chars().take(max_chars).collect();
-    if slice.chars().count() > max_chars {
-        format!("{excerpt}...")
-    } else {
-        excerpt
-    }
 }

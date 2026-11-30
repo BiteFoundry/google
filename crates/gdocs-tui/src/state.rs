@@ -6,7 +6,9 @@ use bitefoundry_theme::{
     detect_terminal_tier, TerminalBrightness, TerminalColorTier, ThemeCatalog, ThemePickerLayout,
     ThemePickerState,
 };
-use bitefoundry_tui_chrome::{ConfirmSpec, IconSet, LeaderState, WHICH_KEY_TIMEOUT};
+use bitefoundry_tui_chrome::{
+    ConfirmModalLayout, ConfirmSpec, IconSet, LeaderState, WHICH_KEY_TIMEOUT,
+};
 use bitefoundry_tui_mouse::{
     ClickTracker, DragSelectionState, HoverState, LinkHitMap, PaneDividerDrag, ScrollbarDrag,
 };
@@ -224,6 +226,8 @@ pub struct TuiState {
     pub leader: Option<LeaderState>,
     /// Active destructive confirmation modal (requires `Shift+Y` to confirm).
     pub pending_confirm: Option<PendingConfirm>,
+    /// Most recent rendered hit-test geometry for `pending_confirm` footer buttons.
+    pub confirm_layout: ConfirmModalLayout,
     pub show_comments: bool,
     pub left_width_override: Option<u16>,
     pub right_width_override: Option<u16>,
@@ -348,6 +352,7 @@ impl TuiState {
             zoomed_pane: None,
             leader: None,
             pending_confirm: None,
+            confirm_layout: ConfirmModalLayout::default(),
             show_comments: false,
             left_width_override: None,
             right_width_override: None,

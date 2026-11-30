@@ -1,5 +1,6 @@
 use google_core::storage::{
-    contains_cjk, CachedDocSnapshot, CachedDriveFile, CachedSheetTab, GoogleStorage, SCHEMA_VERSION,
+    contains_cjk, CachedDocSnapshot, CachedDriveFile, CachedSheetTab, FtsTokenizer, GoogleStorage,
+    SCHEMA_VERSION,
 };
 use tempfile::tempdir;
 
@@ -53,12 +54,16 @@ fn fts5_search_and_korean_1_to_3_char_like_fallback() {
     assert_eq!(kr1.len(), 1);
     assert!(kr1[0].used_fallback_like);
 
-    // 3+ char CJK compound substring ("관리문서" inside "프로젝트관리문서") -> LIKE fallback
+    // 3+ char CJK compound substring ("관리문서" inside "프로젝트관리문서"):
+    // matched natively by FTS5 trigram when available (or LIKE fallback on unicode61).
     let kr_compound = storage
         .search_fts("관리문서", Some("document"), 10)
         .unwrap();
     assert_eq!(kr_compound.len(), 1);
-    assert!(kr_compound[0].used_fallback_like);
+    assert_eq!(
+        kr_compound[0].used_fallback_like,
+        storage.fts_tokenizer() == FtsTokenizer::Unicode61
+    );
 
     // Kind filter isolates documents from spreadsheets
     let filtered_out = storage.search_fts("회의", Some("spreadsheet"), 10).unwrap();

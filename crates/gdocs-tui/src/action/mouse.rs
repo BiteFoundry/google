@@ -3,14 +3,14 @@
 
 use std::time::Instant;
 
-use bitefoundry_tui_mouse::{encode_osc52, extract_selection_text, ScrollbarAction};
+use bitefoundry_tui_mouse::{encode_osc52_auto, extract_selection_text};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 
 use crate::action::{
-    adjust_scroll, dirty, execute_action, handle_button_click, open_doc_by_id, scroll_at_position,
-    set_scroll, ActionOutcome,
+    cancel_pending_edit, confirm_pending_edit, dirty, execute_action, handle_button_click,
+    open_doc_by_id, scroll_at_position, set_scroll, ActionOutcome,
 };
 use crate::actions_registry::GDOCS_ACTIONS;
 use crate::hitmap::{DividerId, HitTarget};
@@ -52,7 +52,7 @@ pub fn handle_mouse_event(
                     if let Some(buf) = last_buffer {
                         let text = extract_selection_text(buf, pane, anchor, cursor);
                         if !text.is_empty() {
-                            let osc52 = encode_osc52(&text);
+                            let osc52 = encode_osc52_auto(&text);
                             state.pending_osc52 = Some(osc52);
                             let chars = text.chars().count();
                             state.toast = Some(format!("Copied {chars} chars"));
@@ -87,8 +87,19 @@ pub fn handle_mouse_event(
         };
     }
 
-    // 4.5. Destructive confirmation modal blocks background mouse clicks.
+    // 4.5. Destructive confirmation modal handles footer button clicks and blocks background clicks.
     if state.pending_confirm.is_some() {
+        if matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
+            let layout = state.confirm_layout;
+            if layout.ok_button.contains(pos) {
+                return confirm_pending_edit(state);
+            }
+            if layout.cancel_button.contains(pos)
+                || (!layout.modal.is_empty() && !layout.modal.contains(pos))
+            {
+                return cancel_pending_edit(state);
+            }
+        }
         return ActionOutcome::default();
     }
 
@@ -137,21 +148,8 @@ pub fn handle_mouse_event(
                     dirty()
                 }
                 HitTarget::Scrollbar { id, geom } => {
-                    match geom.click_action(row) {
-                        ScrollbarAction::ThumbGrab { grab_offset } => {
-                            state.scrollbar_drag.start(id, geom, grab_offset);
-                        }
-                        ScrollbarAction::PageUp => {
-                            let step = geom.page_step();
-                            adjust_scroll(state, id, -(step as isize));
-                        }
-                        ScrollbarAction::PageDown => {
-                            let step = geom.page_step();
-                            adjust_scroll(state, id, step as isize);
-                        }
-                        ScrollbarAction::JumpTo(offset) => {
-                            set_scroll(state, id, offset);
-                        }
+                    if let Some(offset) = state.scrollbar_drag.handle_click(id, geom, row) {
+                        set_scroll(state, id, offset);
                     }
                     dirty()
                 }

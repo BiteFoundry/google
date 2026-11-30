@@ -9,9 +9,9 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::actions_registry::{leader_title, responsive_hint_tiers, GDOCS_ACTIONS};
 use crate::chrome::{
-    draw_rounded_frame, middle_truncate, paint_vertical_divider, render_confirm_modal,
-    render_responsive_keycap_hints, render_which_key_for_leader, truncate_width, FrameHeader,
-    FrameHint,
+    draw_rounded_frame, middle_truncate, paint_vertical_divider, render_confirm_modal_with_layout,
+    render_responsive_keycap_hints, render_which_key_for_leader, truncate_width,
+    ConfirmModalLayout, FrameHeader, FrameHint,
 };
 use crate::doc_view::render_doc_view;
 use crate::hitmap::{ButtonId, DividerId, HitTarget};
@@ -214,12 +214,14 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
     if let Some(confirm) = state.pending_confirm.as_ref() {
         state.hitmap.clear();
         state.link_hits.clear();
-        let _ = render_confirm_modal(
+        state.confirm_layout = render_confirm_modal_with_layout(
             frame.buffer_mut(),
             area,
             &confirm.spec,
             &state.palette.styles,
         );
+    } else {
+        state.confirm_layout = ConfirmModalLayout::default();
     }
 
     // Final pass: drag text selection highlight overlay.

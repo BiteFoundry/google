@@ -341,6 +341,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "bitefoundry-auth"
+version = "0.1.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-auth?rev=92634517c8bc053b1fc7aeab394c4e24ff2131db#92634517c8bc053b1fc7aeab394c4e24ff2131db"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "bitefoundry-runtime",
+ "keyring",
+ "open",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "bitefoundry-mcp"
 version = "0.1.0"
 source = "git+https://github.com/BiteFoundry/bitefoundry-mcp?rev=57b15ce0ba3cb10e686d2f56aab55bf8b4d6d445#57b15ce0ba3cb10e686d2f56aab55bf8b4d6d445"
@@ -383,10 +401,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "bitefoundry-theme"
-version = "0.4.0"
-source = "git+https://github.com/BiteFoundry/bitefoundry-theme?rev=6f5fdf49425cf64dcb73d7933ab1427428c6c827#6f5fdf49425cf64dcb73d7933ab1427428c6c827"
+name = "bitefoundry-sqlite"
+version = "0.1.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-sqlite?rev=6bf1e1343c6548a0320afe2f0f5696d27b5cb0d1#6bf1e1343c6548a0320afe2f0f5696d27b5cb0d1"
 dependencies = [
+ "anyhow",
+ "rusqlite",
+]
+
+[[package]]
+name = "bitefoundry-theme"
+version = "0.5.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-theme?rev=c5a7f5d9cfe15a2b18516af13eb2d63040be41a0#c5a7f5d9cfe15a2b18516af13eb2d63040be41a0"
+dependencies = [
+ "crossterm",
  "dirs",
  "ratatui-core",
  "ratatui-widgets",
@@ -398,8 +426,8 @@ dependencies = [
 
 [[package]]
 name = "bitefoundry-tui-chrome"
-version = "0.3.0"
-source = "git+https://github.com/BiteFoundry/bitefoundry-tui-chrome?rev=05981255a1870935fed7821e7f87415fc7315d4e#05981255a1870935fed7821e7f87415fc7315d4e"
+version = "0.4.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-tui-chrome?rev=c6fbacc91b5e8c248e2992a2c3f69fe13d1574d4#c6fbacc91b5e8c248e2992a2c3f69fe13d1574d4"
 dependencies = [
  "bitefoundry-theme",
  "bitefoundry-tui-mouse",
@@ -411,8 +439,8 @@ dependencies = [
 
 [[package]]
 name = "bitefoundry-tui-mouse"
-version = "0.2.0"
-source = "git+https://github.com/BiteFoundry/bitefoundry-tui-mouse?rev=a33e362d5a7493818e39432fa5b0aabe18b3ffd1#a33e362d5a7493818e39432fa5b0aabe18b3ffd1"
+version = "0.3.0"
+source = "git+https://github.com/BiteFoundry/bitefoundry-tui-mouse?rev=0a8830f39057c39bc6f95cf3cae90ffd8c547ffd#0a8830f39057c39bc6f95cf3cae90ffd8c547ffd"
 dependencies = [
  "ratatui-core",
  "unicode-width",
@@ -1168,7 +1196,6 @@ dependencies = [
  "gdocs-core",
  "gdocs-tui",
  "google-core",
- "open",
  "serde_json",
  "tempfile",
  "tokio",
@@ -1261,17 +1288,16 @@ version = "0.2.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "bitefoundry-auth",
  "bitefoundry-mcp",
  "bitefoundry-runtime",
+ "bitefoundry-sqlite",
  "dirs",
- "keyring",
- "rand 0.8.8",
  "reqwest",
  "ring",
  "rusqlite",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "thiserror",
  "time",

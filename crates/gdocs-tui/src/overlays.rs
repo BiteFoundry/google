@@ -2,14 +2,17 @@
 //! `CommandPalette`, `Help`) with `clear_box_area` CJK border protection.
 
 use bitefoundry_theme::draw_theme_picker_layout;
-use ratatui::layout::{Position, Rect};
+use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
 use crate::actions_registry::GDOCS_ACTIONS;
-use crate::chrome::{centered_modal_rect, clear_box_area, truncate_width};
+use crate::chrome::{
+    centered_modal_rect, clear_box_area, render_help_modal as render_shared_help_modal,
+    truncate_width, HelpModalConfig,
+};
 use crate::hitmap::{ButtonId, HitTarget};
 use crate::state::{OverlayState, TuiState};
 
@@ -341,83 +344,19 @@ fn render_command_palette_modal(
 }
 
 fn render_help_modal(frame: &mut Frame, area: Rect, scroll: usize, state: &mut TuiState) {
-    let modal = centered_modal_rect(area, 68, 24);
-    clear_box_area(frame.buffer_mut(), modal);
-    state.hitmap.push(modal, HitTarget::OverlayBody(modal));
-
-    let p = &state.palette;
-    let surface = p.modal_surface();
-    let block = Block::default()
-        .title(Span::styled(
-            " gdocs Help — Keyboard & Mouse ",
-            p.primary_bold(),
-        ))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(p.rule_focused())
-        .style(surface);
-    let inner = block.inner(modal);
-    frame.render_widget(block, modal);
-    if inner.width < 10 || inner.height < 4 {
-        return;
-    }
-
-    let mut rows: Vec<(String, String)> = Vec::new();
-    for (group, actions) in GDOCS_ACTIONS.help_groups() {
-        rows.push((group.to_string(), String::new()));
-        for act in actions {
-            rows.push((format!("  {}", act.keys.join(" ")), act.label.to_string()));
-        }
-    }
-    rows.push(("Mouse & IME".to_string(), String::new()));
-    rows.push((
-        "  Click".to_string(),
-        "Select doc, outline heading, tab pill, or inline link".to_string(),
-    ));
-    rows.push((
-        "  Drag Reader".to_string(),
-        "Select text & copy via Clipboard + OSC 52".to_string(),
-    ));
-    rows.push((
-        "  Drag Divider".to_string(),
-        "Resize panes (double-click divider to reset)".to_string(),
-    ));
-    rows.push((
-        "  한글 두벌식".to_string(),
-        "Shortcuts work under Korean IME (ㅋ→z, ㅎ→g, ㅛ→y, ㄷ→e, ㅂ→q)".to_string(),
-    ));
-
-    let body_h = usize::from(inner.height.saturating_sub(1));
-    let w = usize::from(inner.width);
-    let buf = frame.buffer_mut();
-    let hover_pos: Option<Position> = state.hover.pos;
-    let _ = hover_pos;
-
-    for (idx, (k, desc)) in rows.iter().skip(scroll).take(body_h).enumerate() {
-        let y = inner.y.saturating_add(idx as u16);
-        if desc.is_empty() {
-            buf.set_stringn(
-                inner.x.saturating_add(1),
-                y,
-                k,
-                w.saturating_sub(1),
-                p.accent(),
-            );
-        } else {
-            let line = format!("{:<18} {}", k, desc);
-            buf.set_stringn(inner.x, y, truncate_width(&line, w), w, p.body());
-        }
-    }
-
-    let footer_y = inner.bottom().saturating_sub(1);
-    buf.set_stringn(
-        inner.x.saturating_add(1),
-        footer_y,
-        truncate_width(
-            "↑/↓ Scroll · Esc / ? / Click outside to close",
-            w.saturating_sub(1),
-        ),
-        w.saturating_sub(1),
-        p.muted(),
+    let cfg = HelpModalConfig {
+        title: "gdocs Help — Keyboard & Mouse",
+        scroll,
+        two_column: true,
+    };
+    let modal = render_shared_help_modal(
+        frame.buffer_mut(),
+        area,
+        &GDOCS_ACTIONS,
+        &cfg,
+        &state.palette.styles,
     );
+    if !modal.is_empty() {
+        state.hitmap.push(modal, HitTarget::OverlayBody(modal));
+    }
 }

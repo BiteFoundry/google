@@ -8,6 +8,7 @@ pub use mouse::handle_mouse_event;
 
 use std::time::Instant;
 
+use bitefoundry_theme::ThemePickerOutcome;
 use bitefoundry_tui_chrome::{ConfirmOutcome, LeaderState};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -16,8 +17,7 @@ use crate::ime::{is_actionable_key, normalize_ime_key, printable_text_char};
 use crate::state::{OverlayState, TuiState};
 
 pub(crate) use dispatch::{
-    adjust_scroll, execute_action, handle_button_click, open_doc_by_id, scroll_at_position,
-    set_scroll,
+    execute_action, handle_button_click, open_doc_by_id, scroll_at_position, set_scroll,
 };
 
 use dispatch::{
@@ -275,25 +275,97 @@ pub fn handle_key_event(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcom
     }
 }
 
+pub(crate) fn confirm_pending_edit(state: &mut TuiState) -> ActionOutcome {
+    if let Some(confirm) = state.pending_confirm.take() {
+        state.pending_push_edit = Some(confirm.edit);
+        state.toast = Some("Pushing edit to Google Docs…".to_string());
+    }
+    dirty()
+}
+
+pub(crate) fn cancel_pending_edit(state: &mut TuiState) -> ActionOutcome {
+    state.pending_confirm = None;
+    state.toast = Some("Edit cancelled".to_string());
+    dirty()
+}
+
 fn handle_confirm_key(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcome {
     let outcome = match state.pending_confirm.as_ref() {
         Some(confirm) => confirm.spec.handle_key(raw_key),
         None => return ActionOutcome::default(),
     };
     match outcome {
-        ConfirmOutcome::Confirmed => {
-            if let Some(confirm) = state.pending_confirm.take() {
-                state.pending_push_edit = Some(confirm.edit);
-                state.toast = Some("Pushing edit to Google Docs…".to_string());
-            }
-            dirty()
-        }
-        ConfirmOutcome::Cancelled => {
-            state.pending_confirm = None;
-            state.toast = Some("Edit cancelled".to_string());
-            dirty()
-        }
+        ConfirmOutcome::Confirmed => confirm_pending_edit(state),
+        ConfirmOutcome::Cancelled => cancel_pending_edit(state),
         ConfirmOutcome::Ignored => ActionOutcome::default(),
+    }
+}
+
+/// Processes a terminal bracketed-paste event (`Event::Paste`) for active overlays.
+pub fn handle_paste_event(state: &mut TuiState, text: &str) -> ActionOutcome {
+    if state.pending_confirm.is_some() || text.is_empty() {
+        return ActionOutcome::default();
+    }
+
+    let mut preview_theme: Option<String> = None;
+    let mut search_refresh: Option<String> = None;
+    let mut changed = false;
+
+    match &mut state.overlay {
+        OverlayState::ThemePicker(picker) => match picker.handle_paste(text) {
+            ThemePickerOutcome::PreviewChanged(id) => {
+                preview_theme = Some(id);
+                changed = true;
+            }
+            ThemePickerOutcome::FilterChanged => {
+                changed = true;
+            }
+            ThemePickerOutcome::None
+            | ThemePickerOutcome::Confirmed(_)
+            | ThemePickerOutcome::Cancelled { .. } => {}
+        },
+        OverlayState::Search { query, .. } => {
+            let before = query.len();
+            query.extend(text.chars().filter(|c| !c.is_control()));
+            if query.len() != before {
+                search_refresh = Some(query.clone());
+                changed = true;
+            }
+        }
+        OverlayState::CommandPalette { query, selected } => {
+            let before = query.len();
+            query.extend(text.chars().filter(|c| !c.is_control()));
+            if query.len() != before {
+                *selected = 0;
+                changed = true;
+            }
+        }
+        OverlayState::None | OverlayState::Help { .. } => {}
+    }
+
+    if let Some(id) = preview_theme {
+        state.apply_theme_preview(&id);
+    }
+    if let Some(q) = search_refresh {
+        let hits = state.run_local_search(&q);
+        if let OverlayState::Search {
+            hits: slot,
+            selected,
+            ..
+        } = &mut state.overlay
+        {
+            *slot = hits;
+            *selected = 0;
+        }
+        if !state.demo_mode {
+            state.pending_search_query = Some(q);
+        }
+    }
+
+    if changed {
+        dirty()
+    } else {
+        ActionOutcome::default()
     }
 }
 
@@ -345,82 +417,24 @@ fn handle_overlay_key(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcome 
             keep = false;
         }
         OverlayState::ThemePicker(picker) => {
-            let is_ctrl_t = key.modifiers.contains(KeyModifiers::CONTROL)
-                && matches!(key.code, KeyCode::Char('t') | KeyCode::Char('T'));
-            if is_ctrl_t || key.code == KeyCode::Esc {
-                if picker.filter_active && key.code == KeyCode::Esc && !picker.query.is_empty() {
-                    if let Some(entry) = picker.clear_filter() {
-                        preview_theme = Some(entry.id.clone());
-                    }
-                } else {
-                    if let Some(orig) = picker.original_id().map(ToOwned::to_owned) {
-                        preview_theme = Some(orig);
-                    }
-                    keep = false;
-                }
-            } else if picker.filter_active {
-                match key.code {
-                    KeyCode::Enter => {
-                        if let Some(entry) = picker.confirm() {
-                            confirm_theme = Some(entry.id.clone());
-                        }
-                        keep = false;
-                    }
-                    KeyCode::Backspace => {
-                        if let Some(entry) = picker.pop_filter_char() {
-                            preview_theme = Some(entry.id.clone());
-                        }
-                    }
-                    KeyCode::Up => {
-                        if let Some(entry) = picker.move_up() {
-                            preview_theme = Some(entry.id.clone());
-                        }
-                    }
-                    KeyCode::Down => {
-                        if let Some(entry) = picker.move_down() {
-                            preview_theme = Some(entry.id.clone());
-                        }
-                    }
-                    _ => {
-                        if let Some(c) = printable_text_char(key) {
-                            if let Some(entry) = picker.push_filter_char(c) {
-                                preview_theme = Some(entry.id.clone());
-                            }
-                        }
-                    }
-                }
+            let norm = normalize_ime_key(raw_key);
+            let is_ctrl_t = norm.modifiers.contains(KeyModifiers::CONTROL)
+                && matches!(norm.code, KeyCode::Char('t') | KeyCode::Char('T'));
+            if is_ctrl_t {
+                preview_theme = Some(picker.original_theme_id().to_string());
+                keep = false;
             } else {
-                match key.code {
-                    KeyCode::Up | KeyCode::Char('k') => {
-                        if let Some(entry) = picker.move_up() {
-                            preview_theme = Some(entry.id.clone());
-                        }
-                    }
-                    KeyCode::Down | KeyCode::Char('j') => {
-                        if let Some(entry) = picker.move_down() {
-                            preview_theme = Some(entry.id.clone());
-                        }
-                    }
-                    KeyCode::PageUp => {
-                        if let Some(entry) = picker.page_up(5) {
-                            preview_theme = Some(entry.id.clone());
-                        }
-                    }
-                    KeyCode::PageDown => {
-                        if let Some(entry) = picker.page_down(5) {
-                            preview_theme = Some(entry.id.clone());
-                        }
-                    }
-                    KeyCode::Char('/') => {
-                        picker.filter_active = true;
-                    }
-                    KeyCode::Enter => {
-                        if let Some(entry) = picker.confirm() {
-                            confirm_theme = Some(entry.id.clone());
-                        }
+                match picker.handle_key(raw_key) {
+                    ThemePickerOutcome::None | ThemePickerOutcome::FilterChanged => {}
+                    ThemePickerOutcome::PreviewChanged(id) => preview_theme = Some(id),
+                    ThemePickerOutcome::Confirmed(id) => {
+                        confirm_theme = Some(id);
                         keep = false;
                     }
-                    _ => {}
+                    ThemePickerOutcome::Cancelled { revert_to } => {
+                        preview_theme = Some(revert_to);
+                        keep = false;
+                    }
                 }
             }
         }

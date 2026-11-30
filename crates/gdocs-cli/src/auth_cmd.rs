@@ -12,7 +12,7 @@ use gdocs_core::{AccountMeta, GdocsApiClient, GdocsService};
 use google_core::auth::{
     build_authorization_url, exchange_adc_token, exchange_authorization_code,
     exchange_service_account_token, generate_oauth_state, generate_pkce, load_adc_credentials,
-    load_service_account_key, GOOGLE_TOKEN_URL,
+    load_service_account_key, open_browser_if_allowed, GOOGLE_TOKEN_URL, NO_BROWSER_ENV,
 };
 use google_core::http::build_reqwest_client;
 use google_core::{
@@ -261,7 +261,7 @@ pub async fn run_login(ctx: &GlobalContext, args: LoginArgs) -> Result<()> {
 
             eprintln!("Open this URL to authorize Google Docs:\n  {auth_url}");
             if !args.no_browser {
-                let _ = open::that(&auth_url);
+                let _ = open_browser_if_allowed(&auth_url, Some(NO_BROWSER_ENV));
             }
             let cb = listener
                 .wait_for_callback(&state, Duration::from_secs(180))

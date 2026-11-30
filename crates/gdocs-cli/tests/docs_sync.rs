@@ -171,7 +171,7 @@ fn invariant_2_action_registry_matches_help_overlay_and_readme_keymap() {
         for act in actions {
             let keycap = act.keys.join(" ");
             assert!(
-                help_rendered.contains(&format!("  {keycap}")),
+                help_rendered.contains(&format!(" {keycap} ")),
                 "Help modal output is missing action keycap '{keycap}' ({})",
                 act.label
             );

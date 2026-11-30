@@ -8,30 +8,21 @@ description = "Shared Google Workspace foundation for BiteFoundry CLI, TUI, HTTP
 
 [dependencies]
 base64.workspace = true
+bitefoundry-auth.workspace = true
 bitefoundry-mcp.workspace = true
 bitefoundry-runtime = { workspace = true, features = ["tls"] }
+bitefoundry-sqlite.workspace = true
 dirs.workspace = true
-rand.workspace = true
 reqwest.workspace = true
 ring.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
 toml.workspace = true
 url.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-keyring = { workspace = true, features = ["windows-native"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-keyring = { workspace = true, features = ["apple-native"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-keyring = { workspace = true, features = ["async-secret-service", "async-io", "crypto-rust"] }
 
 [dev-dependencies]
 axum.workspace = true

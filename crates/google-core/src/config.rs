@@ -233,24 +233,16 @@ impl GoogleConfig {
         Ok(())
     }
 
-    /// Persists `config.toml` into `config_dir` atomically.
+    /// Persists `config.toml` into `config_dir` atomically with `0600` permissions on Unix.
     pub fn save(&self, config_dir: &Path) -> Result<()> {
         self.validate()?;
-        fs::create_dir_all(config_dir)?;
         let path = config_file_path(config_dir);
         let serialized = toml::to_string_pretty(self).map_err(|err| {
             GoogleError::Config(format!("failed to serialize config.toml: {err}"))
         })?;
 
-        let tmp_path = config_dir.join(format!("config.toml.tmp.{}", std::process::id()));
-        write_private_bytes(&tmp_path, serialized.as_bytes())?;
-        if path.exists() {
-            // Windows `fs::rename` fails if the destination already exists on older setups;
-            // removing before rename is safe here because the temp file is already flushed.
-            let _ = fs::remove_file(&path);
-        }
-        fs::rename(&tmp_path, &path)?;
-        Ok(())
+        bitefoundry_auth::write_atomic_0600(&path, serialized.as_bytes())
+            .map_err(|err| GoogleError::Config(err.to_string()))
     }
 
     /// Resolves the target account name (explicit override or `active_account`) and profile.
@@ -269,36 +261,6 @@ impl GoogleConfig {
         self.accounts.insert(name.to_string(), profile);
         Ok(())
     }
-}
-
-/// Writes `bytes` to `path`, creating parent directories and restricting permissions to `0600`
-/// on Unix systems.
-pub(crate) fn write_private_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-
-        let mut file = fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-    }
-
-    #[cfg(not(unix))]
-    {
-        fs::write(path, bytes)?;
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]

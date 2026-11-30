@@ -1,7 +1,7 @@
 //! Action execution helpers for `GDOCS_ACTIONS`, pane zoom, preview scroll,
 //! leader-key chords (`g` Go / `y` Yank), and external `$EDITOR` launch requests.
 
-use bitefoundry_tui_mouse::encode_osc52;
+use bitefoundry_tui_mouse::encode_osc52_auto;
 use ratatui::layout::Position;
 
 use crate::action::{dirty, ActionOutcome};
@@ -383,7 +383,7 @@ pub(crate) fn open_doc_by_id(state: &mut TuiState, doc_id: &str) {
 }
 
 fn copy_text_outcome(state: &mut TuiState, text: String, toast: String) -> ActionOutcome {
-    state.pending_osc52 = Some(encode_osc52(&text));
+    state.pending_osc52 = Some(encode_osc52_auto(&text));
     state.toast = Some(toast);
     ActionOutcome {
         dirty: true,

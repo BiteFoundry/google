@@ -8,26 +8,28 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use base64::Engine as _;
-use bitefoundry_runtime::constant_time_eq;
-use rand::rngs::OsRng;
-use rand::RngCore;
+use bitefoundry_auth::{
+    await_loopback_callback, compute_pkce_s256, PkceChallenge as SharedPkceChallenge,
+};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use url::Url;
 
 use crate::error::{GoogleError, Result};
 use crate::scopes::{ensure_scopes, parse_scope_string};
 
+pub use bitefoundry_auth::{generate_oauth_state, open_browser_if_allowed, should_open_browser};
 pub use service_account::{
     build_service_account_jwt, exchange_service_account_token, load_service_account_key,
     ServiceAccountKey,
 };
-pub use store::{KeyringTokenStore, MemoryTokenStore, TokenBackend, TokenStore};
+pub use store::{
+    KeyringTokenStore, MemoryTokenStore, TokenBackend, TokenStore, DISABLE_KEYRING_ENV,
+};
+
+/// Environment variable that suppresses automatic browser opening during interactive OAuth login.
+pub const NO_BROWSER_ENV: &str = "GOOGLE_NO_BROWSER";
 
 /// Google OAuth 2.0 authorization endpoint.
 pub const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -89,35 +91,25 @@ pub struct PkceChallenge {
     pub method: &'static str,
 }
 
-/// Generates an RFC 7636 PKCE verifier (86 URL-safe characters from 64 random bytes).
+/// Generates an RFC 7636 PKCE verifier via [`bitefoundry_auth::PkceChallenge`].
 pub fn generate_pkce_verifier() -> String {
-    let mut bytes = [0u8; 64];
-    OsRng.fill_bytes(&mut bytes);
-    URL_SAFE_NO_PAD.encode(bytes)
+    SharedPkceChallenge::generate().verifier
 }
 
 /// Computes the RFC 7636 S256 code challenge for a PKCE verifier.
 pub fn pkce_challenge_s256(verifier: &str) -> String {
-    let digest = Sha256::digest(verifier.as_bytes());
-    URL_SAFE_NO_PAD.encode(digest)
+    compute_pkce_s256(verifier)
 }
 
-/// Generates a fresh [`PkceChallenge`] pair.
+/// Generates a fresh [`PkceChallenge`] pair via [`bitefoundry_auth::PkceChallenge`].
 pub fn generate_pkce() -> PkceChallenge {
-    let verifier = generate_pkce_verifier();
-    let challenge = pkce_challenge_s256(&verifier);
+    let pkce = SharedPkceChallenge::generate();
+    let method = pkce.method();
     PkceChallenge {
-        verifier,
-        challenge,
-        method: "S256",
+        verifier: pkce.verifier,
+        challenge: pkce.challenge,
+        method,
     }
-}
-
-/// Generates a random CSRF `state` token for interactive OAuth flows.
-pub fn generate_oauth_state() -> String {
-    let mut bytes = [0u8; 24];
-    OsRng.fill_bytes(&mut bytes);
-    URL_SAFE_NO_PAD.encode(bytes)
 }
 
 /// Parameters for building a Google OAuth 2.0 authorization URL.
@@ -210,106 +202,28 @@ impl LoopbackListener {
         expected_state: &str,
         timeout: Duration,
     ) -> Result<OAuthCallback> {
-        let (mut stream, _) = tokio::time::timeout(timeout, self.listener.accept())
+        match await_loopback_callback(self.listener, expected_state, timeout, "BiteFoundry Google")
             .await
-            .map_err(|_| {
-                GoogleError::Config(
-                    "timed out waiting for OAuth browser callback on 127.0.0.1".to_string(),
-                )
-            })??;
-
-        let mut buf = [0u8; 8192];
-        let n = stream.read(&mut buf).await?;
-        let req_text = String::from_utf8_lossy(&buf[..n]);
-        let first_line = req_text.lines().next().unwrap_or_default();
-        let target = first_line.split_whitespace().nth(1).ok_or_else(|| {
-            GoogleError::InvalidInput("malformed OAuth HTTP callback".to_string())
-        })?;
-
-        let parsed = Url::parse(&format!("http://127.0.0.1{target}")).map_err(|err| {
-            GoogleError::InvalidInput(format!("invalid OAuth callback path '{target}': {err}"))
-        })?;
-
-        let mut code = None;
-        let mut state = None;
-        let mut oauth_error = None;
-        for (k, v) in parsed.query_pairs() {
-            match k.as_ref() {
-                "code" => code = Some(v.into_owned()),
-                "state" => state = Some(v.into_owned()),
-                "error" => oauth_error = Some(v.into_owned()),
-                _ => {}
+        {
+            Ok(res) => Ok(OAuthCallback {
+                code: res.code,
+                state: res.state,
+            }),
+            Err(err) => {
+                let msg = err.to_string();
+                if msg.contains("Timed out") {
+                    Err(GoogleError::Config(msg))
+                } else if msg.contains("Browser OAuth authentication failed") {
+                    Err(GoogleError::AuthRequired {
+                        account: "oauth".to_string(),
+                        hint: msg,
+                    })
+                } else {
+                    Err(GoogleError::InvalidInput(msg))
+                }
             }
         }
-
-        if let Some(err_code) = oauth_error {
-            let _ = send_callback_html(
-                &mut stream,
-                400,
-                "Authentication Cancelled",
-                "Google returned an OAuth error. You may close this tab.",
-            )
-            .await;
-            return Err(GoogleError::AuthRequired {
-                account: "oauth".to_string(),
-                hint: format!("OAuth authorization denied: {err_code}"),
-            });
-        }
-
-        let got_state = state.ok_or_else(|| {
-            GoogleError::InvalidInput("OAuth callback missing 'state' parameter".to_string())
-        })?;
-        if !constant_time_eq(got_state.as_bytes(), expected_state.as_bytes()) {
-            let _ = send_callback_html(
-                &mut stream,
-                400,
-                "State Mismatch",
-                "OAuth state check failed. Please retry login.",
-            )
-            .await;
-            return Err(GoogleError::InvalidInput(
-                "OAuth callback state mismatch".to_string(),
-            ));
-        }
-
-        let got_code = code.ok_or_else(|| {
-            GoogleError::InvalidInput("OAuth callback missing 'code' parameter".to_string())
-        })?;
-
-        let _ = send_callback_html(
-            &mut stream,
-            200,
-            "Authentication Complete",
-            "BiteFoundry Google login succeeded. You may close this browser tab.",
-        )
-        .await;
-
-        Ok(OAuthCallback {
-            code: got_code,
-            state: got_state,
-        })
     }
-}
-
-async fn send_callback_html(
-    stream: &mut tokio::net::TcpStream,
-    status: u16,
-    title: &str,
-    message: &str,
-) -> std::io::Result<()> {
-    let reason = if status == 200 { "OK" } else { "Bad Request" };
-    let body = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title></head>\
-         <body style=\"font-family:system-ui,sans-serif;padding:2rem\">\
-         <h2>{title}</h2><p>{message}</p></body></html>"
-    );
-    let resp = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\n\
-         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    stream.write_all(resp.as_bytes()).await?;
-    stream.flush().await
 }
 
 #[derive(Debug, Deserialize)]

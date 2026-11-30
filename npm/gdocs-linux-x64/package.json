@@ -1,6 +1,6 @@
 {
   "name": "@bitefoundry/gdocs-linux-x64",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Prebuilt gdocs binary for Linux x64 (glibc)",
   "repository": {
     "type": "git",

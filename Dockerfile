@@ -6,15 +6,15 @@
 #
 # Examples:
 #   # Zero-login MCP server for publicly shared Google Docs & Drive text/Markdown links:
-#   docker run -i --rm ghcr.io/bitefoundry/gdocs:0.2.0 mcp --read-only
+#   docker run -i --rm ghcr.io/bitefoundry/gdocs:0.2.1 mcp --read-only
 #
 #   # Authenticated with a mounted Google config directory:
 #   docker run -i --rm \
 #     -v ~/.config/bitefoundry-google:/data/config \
-#     ghcr.io/bitefoundry/gdocs:0.2.0
+#     ghcr.io/bitefoundry/gdocs:0.2.1
 FROM debian:bookworm-slim
 
-ARG GDOCS_VERSION=0.2.0
+ARG GDOCS_VERSION=0.2.1
 ARG TARGETARCH
 
 LABEL org.opencontainers.image.title="gdocs" \

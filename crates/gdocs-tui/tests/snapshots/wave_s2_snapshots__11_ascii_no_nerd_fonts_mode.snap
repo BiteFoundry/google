@@ -1,0 +1,40 @@
+---
+source: crates/gdocs-tui/tests/wave_s2_snapshots.rs
+expression: txt
+---
+╭─ [D] gdocs  * Demo  ────────────────────────────────────────── [r Refresh]  c Comments (2)  [Ctrl+T Theme] [? Help] ─╮
+│─ Documents (4) ──────────────│   DOC  BiteFoundry Google Docs v0.1 설계서 🚀          │─ Comments (2 open) ──────────│
+│┃ * BiteFoundry Google Doc…   │   Overview & Architecture   회의록 & 결정사항          │ Alex Kim            @ open   │
+│  * 2026 Q4 Product Roadmap   │  rev-demo-spec-42 · 4 sections · 860…   -> Open [o]    │ ▎ 이모지 🚀 및 한글 UTF-16   │
+│  On-Call Incident Runbook…   │  ━━━━━━─────────────────────────────────────────────   │ ▎ 안전 편집 엔진             │
+│  주간 엔지니어링 회의록 (…   │  Overview & Architecture 🚀                            │ UTF-16 surrogate pair 계산   │
+│                              │  ──────────────────────────                            │ 시 이모지(🚀)가 2 units인    │
+│                              │                                                        │ 점 꼭 테스트에 포함합시다.   │
+│                              │  BiteFoundry gdocs v0.1 provides a fast terminal       │  > Jiwon Park                │
+│                              │  reader, 이모지 🚀 및 한글 UTF-16 안전 편집 엔진,      │   네! gdocs_contract.rs에    │
+│                              │  local HTTP API on 127.0.0.1:8794, and 10 MCP tools.   │   한글+이모지 경계 테스트    │
+│                              │  See Google Docs API and BiteFoundry/google.           │   추가 완료했습니다.         │
+│                              │                                                        │                              │
+│                              │  Core Components                                       │ Minseo Lee          @ open   │
+│─ Outline ────────────────────│                                                        │ ▎ Compact 모드 기본 8,000    │
+│┃ Overview & Architecture 🚀  │  Crate    │ Role                            │ Sta…     │ ▎ 자 제한                    │
+│    Core Components           │  ─────────┼─────────────────────────────────┼─────     │ Please keep compact mode     │
+│      Safety Invariants       │  google-… │ OAuth PKCE / ADC / SQLite WAL … │ Rea…     │ default at 8,000 chars for   │
+│    Launch Checklist          │  gdocs-c… │ Multi-tab parser, UTF-16 edit,… │ Rea…     │ MCP agents.                  │
+│                              │  gdocs-c… │ Thin binary + --demo TUI        │ Rea…     │                              │
+│                              │                                                        │ Devon Choi      + resolved   │
+│                              │  Safety Invariants                                     │ ▎ 127.0.0.1:8794             │
+│                              │                                                        │ Confirmed port 8794 does     │
+│                              │  * UTF-16 code unit indexing (Hangul=1, Emoji=2)       │ not collide with teams       │
+│                              │    - Protected trailing newline at body_end - 1        │ (8788).                      │
+│                              │  * Compact 모드 기본 8,000자 제한 & writeControl       │                              │
+│                              │    optimistic lock                                     │                              │
+│                              │                                                        │                              │
+│                              │  Launch Checklist                                      │                              │
+│                              │                                                        │                              │
+│                              │  [x] Implement google-core foundation                  │                              │
+│                              │  [x] Add UTF-16 dry-run unified diff                   │                              │
+│                              │  [ ] Ship Wave G2-2 rtt editorial TUI                  │                              │
+│                              │                                                        │                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ demo · theme: editorial-light                   [Alt+M] Mouse:ON  / Search · Ctrl+K Cmd · o Open · c Comments · q Quit

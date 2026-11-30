@@ -45,7 +45,7 @@ pub use palette::{resolve_editorial_auto_id, EditorialPalette, GDOCS_BRAND};
 pub use print::{
     build_printable_doc_lines, print_doc_ansi, render_doc_ansi_string, resolve_print_color_tier,
 };
-pub use render::render;
+pub use render::{render, render_frame_text};
 pub use runner::{run_tui, TuiLaunchConfig};
 pub use state::{
     build_edit_confirm, FocusPane, OverlayState, PendingConfirm, PendingDocEdit, TuiState,

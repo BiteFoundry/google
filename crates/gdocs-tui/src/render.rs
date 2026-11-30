@@ -533,3 +533,33 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         );
     }
 }
+
+/// Renders a single TUI frame into an in-memory [`ratatui::backend::TestBackend`] and returns
+/// the UTF-8 visual text (with trailing spaces trimmed per line).
+#[must_use]
+pub fn render_frame_text(state: &mut TuiState, width: u16, height: u16) -> String {
+    let backend = ratatui::backend::TestBackend::new(width, height);
+    let Ok(mut terminal) = ratatui::Terminal::new(backend);
+    let Ok(_) = terminal.draw(|f| render(f, state));
+    let buf = terminal.backend().buffer();
+    let area = buf.area;
+    let mut out = String::new();
+    for y in area.y..area.bottom() {
+        let mut x = area.x;
+        let mut line = String::new();
+        while x < area.right() {
+            let sym = buf[(x, y)].symbol();
+            let w = UnicodeWidthStr::width(sym);
+            if sym.is_empty() {
+                line.push(' ');
+                x += 1;
+            } else {
+                line.push_str(sym);
+                x += u16::try_from(w).unwrap_or(1).max(1);
+            }
+        }
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out
+}

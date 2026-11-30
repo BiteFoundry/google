@@ -9,7 +9,7 @@
 [![Rust & Ratatui](https://img.shields.io/badge/built%20with-Rust%20%2B%20Ratatui-DEA584?style=flat-square&logo=rust)](https://github.com/BiteFoundry/google/blob/master/Cargo.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-00875A?style=flat-square)](LICENSE)
 
-[BiteFoundry](https://bitefoundry.dev) · [Latest Release](https://github.com/BiteFoundry/google/releases/latest)
+[BiteFoundry](https://bitefoundry.dev) · [Engineering Design](docs/design.md) · [MCP Reference](docs/MCP.md) · [Latest Release](https://github.com/BiteFoundry/google/releases/latest)
 
 </div>
 
@@ -96,13 +96,50 @@ gdocs doctor -j
 
 ## CLI Reference
 
-Every command supports `-j` / `--json`, `--account <NAME>`, `--public`, `--demo`, and `--read-only`.
+### Global Flags
+
+Every command accepts these global flags (plus `--tui` when passing a direct `DOC_URL_OR_ID` shortcut):
+
+| Flag | Description |
+| :--- | :--- |
+| `--account <NAME>` | Named Google account profile from `config.toml`. |
+| `--demo` | Run offline with built-in demo documents (no Google credentials required). |
+| `--public` | Force zero-login public shared-link export (ignores configured accounts). |
+| `--theme <NAME>` | Preferred TUI or print theme (e.g. `editorial-auto`, `editorial-light`, `editorial-dark`). |
+| `-j`, `--json` | Emit structured JSON output. |
+| `--read-only` | Block all mutating operations across CLI, HTTP API, MCP, and TUI `$EDITOR`. |
+| `-p`, `--print` | Render document as styled ANSI text to stdout without entering the TUI (honors `NO_COLOR`). |
+| `--pager` | Pipe styled ANSI document output through `$PAGER` (implies `--print`). |
+| `--no-nerd-fonts` | Use strictly 7-bit ASCII icons instead of Unicode symbols (also `BITEFOUNDRY_ASCII=1` or `TERM=dumb`). |
+
+### Subcommands
+
+| Command | Summary |
+| :--- | :--- |
+| `login` | Authenticate a Google Workspace account (OAuth PKCE / `--oauth-file`, `--adc`, or `--service-account`). |
+| `whoami` | Show active account profile, scopes, and credential status. |
+| `doctor` | Diagnose configuration, token storage, and SQLite WAL cache health (`--probe` for live check). |
+| `get` | Read a Google Doc as Markdown (compact 8,000-char default, `--full`, `--tab`, `--section`, `-p`). |
+| `sections` | List heading sections (`H1`–`H6`) with exact UTF-16 spans. |
+| `list` | List recent Google Docs from Drive (`--folder`, `--shared-with-me`, `--query`, `--limit`). |
+| `search` | Search cached docs locally (FTS5 + Korean/CJK `LIKE`) or remotely on Drive (`--remote`). |
+| `comments` | Read (`comments list`) or add (`comments add`) comments on a Google Doc. |
+| `create` | Create a new Google Doc with optional `--parent` folder and `--markdown` / `--file` body. |
+| `append` | Safely append Markdown to a Google Doc (`--tab`, `--prev-revision-id`, `--dry-run`). |
+| `edit` | Safely replace a unique heading section (`--section`) or unique text (`--find`/`--replace`) with `--dry-run`. |
+| `serve` | Start the local HTTP JSON API server (default `127.0.0.1:8794`). |
+| `mcp` | Run the JSON-RPC 2.0 stdio MCP server exposing 10 Google Docs tools. |
+| `update` | Check for (`--check`) or apply verified GitHub Release self-updates (`--force`). |
 
 ```bash
 # Direct URL / ID shortcut (opens editorial TUI on a TTY, prints Markdown when piped, or JSON with -j)
 gdocs "https://docs.google.com/document/d/<DOC_ID>/edit?tab=t.0"
 gdocs "https://docs.google.com/document/d/<DOC_ID>/edit?tab=t.0" -j
 gdocs --public "https://docs.google.com/document/d/<PUBLIC_DOC_ID>/edit" --tui
+
+# Non-interactive styled ANSI print & pager mode (zero ESC bytes when piped or NO_COLOR=1)
+gdocs --demo -p
+gdocs get <DOC_URL_OR_ID> --pager --no-nerd-fonts
 
 # Read document or isolate a single tab / heading section
 gdocs get <DOC_URL_OR_ID> [--tab <TAB>] [--section "<HEADING>"] [--full] [--max-chars 8000]
@@ -126,7 +163,7 @@ gdocs edit <DOC_URL_OR_ID> --find "Draft v1" --replace "Final v1" [--dry-run]
 
 # Local HTTP JSON API, stdio MCP server, and verified GitHub Release self-updater
 gdocs serve [--bind 127.0.0.1] [--port 8794] [--token "$TOKEN"] [--read-only]
-gdocs mcp [--read-only] [--max-output-chars 24000]
+gdocs mcp [--read-only] [--max-output-chars 32000]
 gdocs update [--check] [--force]
 ```
 
@@ -147,7 +184,7 @@ Add `gdocs` to Claude Desktop, Cursor, Windsurf, or any MCP-compatible host:
 }
 ```
 
-Pass `"args": ["mcp", "--read-only"]` to block all write tools with `isError: true`.
+Pass `"args": ["mcp", "--read-only"]` to block all write tools with `isError: true`. See [docs/MCP.md](docs/MCP.md) for full parameter schemas and safety guarantees.
 
 ### 10 Built-in MCP Tools
 
@@ -188,12 +225,21 @@ curl -X POST -H "Authorization: Bearer $GDOCS_TOKEN" -H "Content-Type: applicati
 
 ## Editorial TUI Keybindings & Mouse
 
+All keybindings are defined in a single `ActionRegistry` (`GDOCS_ACTIONS`) shared across the bottom hint bar, `Ctrl+K` Command Palette, `?` Help overlay, and contextual `which-key` leader popups.
+
 | Input | Action |
 | :--- | :--- |
 | `j` / `k` · `↑` / `↓` | Scroll active pane or move selection |
+| `J` / `K` | Scroll reader preview down / up (±3 lines) while focused on Docs or Outline |
+| `Ctrl+D` / `Ctrl+U` | Scroll reader half-page down / up |
+| `G` | Jump to bottom of active pane |
 | `Tab` / `Shift+Tab` | Cycle focus (`Docs` → `Outline` → `Reader` → `Comments`) |
+| `g d` / `g o` / `g r` / `g c` / `g g` | `which-key` Go chords: focus Documents, Outline, Reader, Comments, or jump to top |
+| `y l` / `y m` / `y i` | `which-key` Yank chords: copy document URL, Markdown, or document ID (Clipboard + OSC 52) |
 | `[` / `]` | Switch previous / next Google Doc tab |
 | `Enter` | Open selected document or jump to outline heading |
+| `z` | Toggle focused pane zoom (`Esc` unzooms) |
+| `e` | Edit active document in `$EDITOR` (gated by `--read-only`; remote push requires `Shift+Y` confirmation) |
 | `c` | Toggle Comments sidebar |
 | `/` or `Ctrl+F` | Search documents (FTS5 + Korean/CJK) |
 | `Ctrl+K` | Open Command Palette |
@@ -201,20 +247,21 @@ curl -X POST -H "Authorization: Bearer $GDOCS_TOKEN" -H "Content-Type: applicati
 | `r` | Refresh document list and active document |
 | `o` | Open active document in browser |
 | `0` | Reset dragged pane widths |
-| `?` / `q` / `Esc` | Help overlay / Close modal or quit |
+| `?` / `q` / `Esc` | Help overlay / Quit or close modal / Cancel leader or unzoom |
 | **Click** | Select doc, outline heading, tab pill, or inline link |
 | **Drag Reader** | Select text & copy via Clipboard + OSC 52 |
 | **Drag Divider** | Resize panes (double-click divider to reset) |
 | `Alt+M` | Toggle mouse capture for native terminal selection |
+| **한글 두벌식 IME** | Command-mode shortcuts normalize automatically (`ㅋ`→`z`, `ㅎ`→`g`, `ㅛ`→`y`, `ㄷ`→`e`, `ㅂ`→`q`, `ㅊ`→`c`, `ㄱ`→`r`, `ㅐ`→`o`, plus shifted `Shift+ㅓ`→`J`, `Shift+ㅏ`→`K`, `Shift+ㅛ`→`Y`) |
 
 ---
 
 ## Cargo Workspace Architecture & Roadmap
 
-This repository is structured as a unidirectional Cargo workspace sharing `google-core` across upcoming Google Workspace terminal tools:
+This repository is structured as a unidirectional Cargo workspace sharing `google-core` across upcoming Google Workspace terminal tools (see [docs/design.md](docs/design.md) for architecture diagrams, tradeoffs, security model, and terminal compatibility details):
 
 ```text
-google-core  <──  gdocs-core  <──  gdocs-tui  <──  gdocs-cli   (@bitefoundry/gdocs  — v0.1.5, live)
+google-core  <──  gdocs-core  <──  gdocs-tui  <──  gdocs-cli   (@bitefoundry/gdocs  — live)
              <──  gsheets-core / gsheets-tui / gsheets-cli      (@bitefoundry/gsheets — planned)
              <──  gdrive-core  / gdrive-tui  / gdrive-cli       (@bitefoundry/gdrive  — planned)
 ```

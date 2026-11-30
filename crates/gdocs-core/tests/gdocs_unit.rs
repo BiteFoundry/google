@@ -347,7 +347,7 @@ async fn mcp_get_doc_honors_compact_and_max_chars_parameters() {
 
     let svc = Arc::new(GdocsService::new_demo(false).unwrap());
     let handler = GdocsMcpHandler::new(svc);
-    let cfg = McpServerConfig::new("gdocs", "0.1.0", false);
+    let cfg = McpServerConfig::new("gdocs", "0.1.0");
 
     let req = json!({
         "jsonrpc": "2.0",

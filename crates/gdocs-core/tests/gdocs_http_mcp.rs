@@ -331,7 +331,7 @@ async fn call_mcp(
 async fn mcp_registers_all_10_tools_and_executes_read_and_write() {
     let svc = spawn_mock_google_for_mcp().await;
     let handler = GdocsMcpHandler::new(svc);
-    let cfg = McpServerConfig::new("gdocs", "0.1.0", false);
+    let cfg = McpServerConfig::new("gdocs", "0.1.0");
 
     // 1. tools/list has exact 10 tools
     let list_raw = handle_json_line(
@@ -475,7 +475,7 @@ async fn mcp_registers_all_10_tools_and_executes_read_and_write() {
 async fn mcp_read_only_blocks_all_4_write_tools() {
     let svc = Arc::new(GdocsService::new_demo(false).unwrap());
     let handler = GdocsMcpHandler::new(svc);
-    let ro_cfg = McpServerConfig::new("gdocs", "0.1.0", true);
+    let ro_cfg = McpServerConfig::new("gdocs", "0.1.0").with_read_only(true);
 
     // Read tool succeeds in --read-only
     let read_res = call_mcp(

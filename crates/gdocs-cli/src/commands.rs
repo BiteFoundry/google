@@ -13,6 +13,7 @@ use gdocs_core::{
     GdocsMcpHandler, ParseOptions, ServeOptions, DEFAULT_COMPACT_CHARS, DEFAULT_SERVE_BIND,
     DEFAULT_SERVE_PORT,
 };
+use google_core::http::build_reqwest_client;
 use google_core::mcp::{run_stdio, McpServerConfig, DEFAULT_MAX_OUTPUT_CHARS};
 use serde_json::json;
 
@@ -431,8 +432,9 @@ pub async fn run_mcp(ctx: &GlobalContext, args: McpArgs) -> Result<()> {
     let read_only = ctx.read_only || args.read_only;
     let service = build_service_or_public(ctx, read_only)?;
     let handler = GdocsMcpHandler::new(service);
-    let mut cfg = McpServerConfig::new("gdocs", env!("CARGO_PKG_VERSION"), read_only);
-    cfg.max_output_chars = args.max_output_chars;
+    let cfg = McpServerConfig::new("gdocs", env!("CARGO_PKG_VERSION"))
+        .with_read_only(read_only)
+        .with_max_output_chars(args.max_output_chars);
     run_stdio(cfg, handler).await?;
     Ok(())
 }
@@ -446,9 +448,7 @@ pub async fn run_update(ctx: &GlobalContext, args: UpdateArgs) -> Result<()> {
         "BiteFoundry/google",
         ["GDOCS_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"],
     );
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
-        .build()
+    let client = build_reqwest_client(Duration::from_secs(60), None)
         .context("failed to build updater HTTP client")?;
     let res = check_or_apply_update_with_client(&cfg, &client, &args.repo, args.check, args.force)
         .await?;

@@ -323,7 +323,7 @@ async fn unauthenticated_mcp_reads_public_shared_doc_and_lists_sections() {
         &base,
     ));
     let handler = GdocsMcpHandler::new(svc);
-    let cfg = McpServerConfig::new("gdocs", "0.1.1", false);
+    let cfg = McpServerConfig::new("gdocs", "0.1.1");
 
     let shared_url = format!("https://docs.google.com/document/d/{PUBLIC_DOC_ID}/edit");
 

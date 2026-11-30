@@ -19,7 +19,6 @@ gdocs-core = { path = "../gdocs-core" }
 gdocs-tui = { path = "../gdocs-tui" }
 google-core = { path = "../google-core" }
 open.workspace = true
-reqwest.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 

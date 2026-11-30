@@ -13,7 +13,9 @@ anyhow = "1"
 arboard = "3"
 axum = "0.8"
 base64 = "0.22"
-bitefoundry-runtime = { git = "https://github.com/BiteFoundry/bitefoundry-runtime", rev = "531d6d95ab0e912585a53573cd56f2fa508e873d" }
+bitefoundry-mcp = { git = "https://github.com/BiteFoundry/bitefoundry-mcp", rev = "57b15ce0ba3cb10e686d2f56aab55bf8b4d6d445" }
+bitefoundry-runtime = { git = "https://github.com/BiteFoundry/bitefoundry-runtime", rev = "e6f4b4835e551da63c58b958a993efd32eacf17c" }
+bitefoundry-serve = { git = "https://github.com/BiteFoundry/bitefoundry-serve", rev = "94f01d38ab0931657aa637ec66e98a5481bc0bab" }
 bitefoundry-theme = { git = "https://github.com/BiteFoundry/bitefoundry-theme", rev = "6f5fdf49425cf64dcb73d7933ab1427428c6c827" }
 bitefoundry-tui-chrome = { git = "https://github.com/BiteFoundry/bitefoundry-tui-chrome", rev = "05981255a1870935fed7821e7f87415fc7315d4e" }
 bitefoundry-tui-mouse = { git = "https://github.com/BiteFoundry/bitefoundry-tui-mouse", rev = "a33e362d5a7493818e39432fa5b0aabe18b3ffd1" }
@@ -36,7 +38,6 @@ thiserror = "2"
 time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 toml = "0.8"
-tower-http = { version = "0.6", features = ["cors"] }
 unicode-width = "0.2"
 url = "2"
 

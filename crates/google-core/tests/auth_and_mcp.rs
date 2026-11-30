@@ -8,11 +8,11 @@ use google_core::auth::{
     MemoryTokenStore, OAuthStartParams, ServiceAccountKey, TokenSet, TokenStore,
 };
 use google_core::mcp::{
-    run_io, McpCallOutput, McpHandler, McpServerConfig, McpToolDef, MCP_PROTOCOL_VERSION,
+    run_io, BoxFuture as McpBoxFuture, McpHandler, McpResult, McpServerConfig, McpToolDef,
+    ToolCallOutput, MCP_PROTOCOL_VERSION,
 };
 use google_core::{
-    parse_google_resource, BoxFuture, GoogleResourceKind, Result, DOCS_READ_SCOPES,
-    SCOPE_DOCS_READ, SCOPE_DRIVE_READ,
+    parse_google_resource, GoogleResourceKind, DOCS_READ_SCOPES, SCOPE_DOCS_READ, SCOPE_DRIVE_READ,
 };
 use serde_json::{json, Value};
 use tempfile::tempdir;
@@ -208,34 +208,36 @@ fn resolver_handles_additional_google_url_variants() {
     assert_eq!(domain_doc.tab.as_deref(), Some("t.2"));
 }
 
-struct StreamHandler;
+struct StreamHandler {
+    tools: Vec<McpToolDef>,
+}
+
+impl StreamHandler {
+    fn new() -> Self {
+        Self {
+            tools: vec![
+                McpToolDef::read_only("gdocs_status", "Status", json!({ "type": "object" })),
+                McpToolDef::write(
+                    "replace_doc_section",
+                    "Edit section",
+                    json!({ "type": "object" }),
+                ),
+            ],
+        }
+    }
+}
 
 impl McpHandler for StreamHandler {
-    fn tools(&self) -> Vec<McpToolDef> {
-        vec![
-            McpToolDef {
-                name: "gdocs_status".to_string(),
-                description: "Status".to_string(),
-                input_schema: json!({ "type": "object" }),
-                is_write: false,
-                requires_confirm: false,
-            },
-            McpToolDef {
-                name: "replace_doc_section".to_string(),
-                description: "Edit section".to_string(),
-                input_schema: json!({ "type": "object" }),
-                is_write: true,
-                requires_confirm: false,
-            },
-        ]
+    fn tools(&self) -> &[McpToolDef] {
+        &self.tools
     }
 
     fn call_tool<'a>(
         &'a self,
         name: &'a str,
         _arguments: Value,
-    ) -> BoxFuture<'a, Result<McpCallOutput>> {
-        Box::pin(async move { McpCallOutput::ok_json(&json!({ "tool": name })) })
+    ) -> McpBoxFuture<'a, McpResult<ToolCallOutput>> {
+        Box::pin(async move { ToolCallOutput::json_pretty(&json!({ "tool": name })) })
     }
 }
 
@@ -252,8 +254,8 @@ async fn mcp_run_io_processes_ndjson_session() {
         "\n",
     );
     let mut output = Vec::new();
-    let cfg = McpServerConfig::new("gdocs", "0.1.0", true);
-    run_io(cfg, StreamHandler, input.as_bytes(), &mut output)
+    let cfg = McpServerConfig::new("gdocs", "0.1.0").with_read_only(true);
+    run_io(cfg, StreamHandler::new(), input.as_bytes(), &mut output)
         .await
         .unwrap();
 

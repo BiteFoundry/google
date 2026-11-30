@@ -46,7 +46,7 @@ pub use parser::{
 };
 pub use public_export::{fetch_public_doc, parse_exported_markdown, DEFAULT_DOCS_WEB_BASE_URL};
 pub use serve::{
-    build_router, build_router_with, resolve_serve_auth, run_server, HealthResponse,
+    build_router, build_router_with, resolve_serve_auth, run_server, ApiError, HealthResponse,
     RouterSecurity, ServeAuth, ServeOptions, DEFAULT_SERVE_BIND, DEFAULT_SERVE_PORT,
 };
 pub use sync::{AccountMeta, GdocsService};

@@ -2,15 +2,18 @@
 //! automatic 401 token refresh, 429/5xx exponential backoff (`Retry-After`), and structured
 //! Google API error mapping.
 
-use std::fs;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bitefoundry_runtime::tls::{
+    apply_extra_ca_to_builder, is_unknown_issuer, load_extra_cas_with, tls_trust_hint,
+    ExtraCaConfig,
+};
 use reqwest::header::{AUTHORIZATION, RETRY_AFTER, USER_AGENT};
-use reqwest::{Certificate, Method, StatusCode};
+use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use time::format_description::well_known::Rfc2822;
@@ -268,29 +271,47 @@ impl TokenProvider for AccountTokenProvider {
     }
 }
 
-/// Builds a `reqwest::Client` configured with timeout and optional custom CA PEM bundle.
+/// Environment variables inspected for extra PEM root CA certificates (file path or inline PEM),
+/// alongside shared `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS` ambient fallbacks.
+pub const EXTRA_CA_ENV_VARS: [&str; 2] = ["GOOGLE_EXTRA_CA_PEM", "GDOCS_EXTRA_CA_PEM"];
+
+/// Returns the default [`ExtraCaConfig`] for Google Workspace HTTP clients.
+pub fn extra_ca_config() -> ExtraCaConfig {
+    ExtraCaConfig::with_app_env_vars(EXTRA_CA_ENV_VARS)
+}
+
+/// Builds a `reqwest::Client` configured with timeout, ambient extra CA trust via
+/// [`bitefoundry_runtime::tls`], and an optional explicit custom CA PEM bundle path.
 pub fn build_reqwest_client(
     timeout: Duration,
     ca_cert_path: Option<&PathBuf>,
 ) -> Result<reqwest::Client> {
-    let mut builder = reqwest::Client::builder().timeout(timeout);
+    let mut builder = apply_extra_ca_to_builder(
+        reqwest::Client::builder().timeout(timeout),
+        &extra_ca_config(),
+    )
+    .map_err(|err| GoogleError::Config(format!("failed to load extra CA certificates: {err}")))?;
+
     if let Some(pem_path) = ca_cert_path {
-        let bytes = fs::read(pem_path).map_err(|err| {
+        let path_str = pem_path.to_string_lossy().into_owned();
+        let explicit_cfg = ExtraCaConfig::new("ca_cert_path").with_shared_env_vars([] as [&str; 0]);
+        let loaded = load_extra_cas_with(&explicit_cfg, |name| {
+            (name == "ca_cert_path").then(|| path_str.clone())
+        })
+        .map_err(|err| {
             GoogleError::Config(format!(
-                "failed to read custom CA certificate {}: {err}",
+                "failed to load custom CA certificate {}: {err}",
                 pem_path.display()
             ))
         })?;
-        let certs = Certificate::from_pem_bundle(&bytes).map_err(|err| {
+        builder = loaded.apply_to_builder(builder).map_err(|err| {
             GoogleError::Config(format!(
-                "failed to parse CA PEM bundle {}: {err}",
+                "failed to apply custom CA certificate {}: {err}",
                 pem_path.display()
             ))
         })?;
-        for cert in certs {
-            builder = builder.add_root_certificate(cert);
-        }
     }
+
     builder.build().map_err(GoogleError::Http)
 }
 
@@ -402,7 +423,13 @@ impl GoogleHttpClient {
                 req = req.json(payload);
             }
 
-            let resp = req.send().await?;
+            let resp = req.send().await.map_err(|err| {
+                if is_unknown_issuer(&err) {
+                    GoogleError::Config(format!("{}: {err}", tls_trust_hint(EXTRA_CA_ENV_VARS[0])))
+                } else {
+                    GoogleError::Http(err)
+                }
+            })?;
             let status = resp.status();
 
             if status.is_success() {

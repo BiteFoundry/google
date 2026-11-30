@@ -8,7 +8,8 @@ description = "Shared Google Workspace foundation for BiteFoundry CLI, TUI, HTTP
 
 [dependencies]
 base64.workspace = true
-bitefoundry-runtime.workspace = true
+bitefoundry-mcp.workspace = true
+bitefoundry-runtime = { workspace = true, features = ["tls"] }
 dirs.workspace = true
 rand.workspace = true
 reqwest.workspace = true

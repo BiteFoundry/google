@@ -233,7 +233,7 @@ impl GoogleConfig {
         Ok(())
     }
 
-    /// Persists `config.toml` into `config_dir` atomically with `0600` permissions on Unix.
+    /// Persists `config.toml` into `config_dir` atomically, preserving valid dotfiles symlinks.
     pub fn save(&self, config_dir: &Path) -> Result<()> {
         self.validate()?;
         let path = config_file_path(config_dir);
@@ -241,7 +241,7 @@ impl GoogleConfig {
             GoogleError::Config(format!("failed to serialize config.toml: {err}"))
         })?;
 
-        bitefoundry_auth::write_atomic_0600(&path, serialized.as_bytes())
+        bitefoundry_runtime::write_atomic_config(&path, serialized.as_bytes())
             .map_err(|err| GoogleError::Config(err.to_string()))
     }
 
@@ -331,5 +331,47 @@ mod tests {
             dir.path().join("accounts").join("work").join("cache.db")
         );
         assert!(account_cache_db_path(dir.path(), "../evil").is_err());
+    }
+
+    #[test]
+    fn saves_config_through_dotfiles_symlink_without_replacing_link() {
+        let dir = tempdir().unwrap();
+        let dotfiles = dir.path().join("dotfiles");
+        let cfg_dir = dir.path().join("cfg");
+        std::fs::create_dir_all(&dotfiles).unwrap();
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        let real_cfg = dotfiles.join("config.toml");
+        std::fs::write(&real_cfg, "active_account = \"default\"\n").unwrap();
+        let link = config_file_path(&cfg_dir);
+
+        let linked = {
+            #[cfg(unix)]
+            {
+                std::os::unix::fs::symlink(&real_cfg, &link).is_ok()
+            }
+            #[cfg(windows)]
+            {
+                match std::os::windows::fs::symlink_file(&real_cfg, &link) {
+                    Ok(()) => true,
+                    Err(err) if err.raw_os_error() == Some(1314) => false,
+                    Err(err) => panic!("unexpected symlink_file error: {err}"),
+                }
+            }
+        };
+        if !linked {
+            return;
+        }
+
+        let cfg = GoogleConfig {
+            active_account: "work".to_string(),
+            ..Default::default()
+        };
+        cfg.save(&cfg_dir).unwrap();
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        let target_text = std::fs::read_to_string(&real_cfg).unwrap();
+        assert!(target_text.contains("active_account = \"work\""));
     }
 }

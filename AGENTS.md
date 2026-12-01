@@ -29,6 +29,7 @@ cargo test --doc
 ## Repo hygiene rules
 
 - **Toolchain**: pinned via `rust-toolchain.toml` (`1.99.1`). Do not bypass `cargo fmt` or add crate-wide `#![allow(...)]`.
+- **Shared crates**: check `BiteFoundry/bitefoundry-kit` (`CATALOG.md`) before writing any shared runtime, TUI chrome, mouse, theme, SQLite, HTTP, or MCP helper; do not copy helpers from other apps.
 - **Safety & lints**: every library/binary root must enforce `#![cfg_attr(not(test), deny(clippy::unwrap_used))]`, and `google-core` / `gdocs-core` must enforce `#![forbid(unsafe_code)]`.
 - **File size**: keep every source file under 700 LOC; split into submodules before crossing that limit.
 - **Dependencies**: keep per-crate `Cargo.toml` lean; unused crates fail `cargo machete`, and advisories/licenses/sources are enforced by `cargo deny` (`deny.toml`). Use `time` instead of `chrono`.

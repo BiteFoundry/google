@@ -6,7 +6,7 @@ use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 use unicode_width::UnicodeWidthStr;
 
-use crate::chrome::{format_thousands, truncate_width, IconSet};
+use crate::chrome::{format_thousands, truncate_width_ascii, IconSet};
 use crate::hitmap::{ButtonId, HitMap, HitTarget};
 use crate::palette::EditorialPalette;
 
@@ -41,6 +41,7 @@ pub(crate) fn render_reader_header(
     }
 
     let max_w = usize::from(area.width);
+    let ascii = icons.is_ascii();
     let (chip_txt, chip_style) = doc_type_chip(doc, palette);
     let chip_w = UnicodeWidthStr::width(chip_txt);
     let chip_prefix_w = chip_w + 1;
@@ -92,7 +93,7 @@ pub(crate) fn render_reader_header(
     } else {
         rem_title_w
     };
-    let rendered_title = truncate_width(&doc.title, title_budget);
+    let rendered_title = truncate_width_ascii(&doc.title, title_budget, ascii);
     let rendered_tw = u16::try_from(UnicodeWidthStr::width(rendered_title.as_str())).unwrap_or(0);
     buf.set_stringn(
         title_x,
@@ -113,6 +114,7 @@ pub(crate) fn render_reader_header(
             active_tab_idx,
             tab_sep,
             palette,
+            ascii,
             hover_pos,
             hitmap,
         );
@@ -131,6 +133,7 @@ pub(crate) fn render_reader_header(
             active_tab_idx,
             tab_sep,
             palette,
+            ascii,
             hover_pos,
             hitmap,
         );
@@ -148,6 +151,7 @@ pub(crate) fn render_reader_header(
                 active_tab_idx,
                 " ",
                 palette,
+                ascii,
                 hover_pos,
                 hitmap,
             );
@@ -157,8 +161,9 @@ pub(crate) fn render_reader_header(
     // Metadata row: colored stats on left + right-aligned Google Docs Blue CTA ` ↗ Open [o] `.
     if next_y < area.bottom() {
         let est_mins = (doc.char_count / 600).max(1);
+        let sep = if ascii { " | " } else { " · " };
         let meta_base = format!(
-            "{} · {} sections · {} chars · ~{} min",
+            "{}{sep}{} sections{sep}{} chars{sep}~{} min",
             doc.revision_id,
             doc.sections.len(),
             format_thousands(doc.char_count),
@@ -170,7 +175,7 @@ pub(crate) fn render_reader_header(
 
         if has_link && max_w >= open_w + 12 {
             let left_budget = max_w.saturating_sub(open_w + 2);
-            let left_fit = truncate_width(&meta_base, left_budget);
+            let left_fit = truncate_width_ascii(&meta_base, left_budget, ascii);
             let left_w = u16::try_from(UnicodeWidthStr::width(left_fit.as_str())).unwrap_or(0);
             buf.set_stringn(
                 area.x,
@@ -191,7 +196,7 @@ pub(crate) fn render_reader_header(
             buf.set_stringn(btn_x, next_y, &open_label, open_w, btn_style);
             hitmap.push(btn_rect, HitTarget::Button(ButtonId::OpenInBrowser));
         } else {
-            let fit = truncate_width(&meta_base, max_w);
+            let fit = truncate_width_ascii(&meta_base, max_w, ascii);
             buf.set_stringn(area.x, next_y, &fit, max_w, palette.muted());
         }
         next_y = next_y.saturating_add(1);
@@ -203,7 +208,7 @@ pub(crate) fn render_reader_header(
         buf.set_stringn(
             area.x,
             next_y,
-            "━".repeat(accent_w),
+            if ascii { "=" } else { "━" }.repeat(accent_w),
             accent_w,
             palette.brand_rule(),
         );
@@ -212,7 +217,7 @@ pub(crate) fn render_reader_header(
             buf.set_stringn(
                 area.x.saturating_add(accent_w as u16),
                 next_y,
-                "─".repeat(rest_w),
+                if ascii { "-" } else { "─" }.repeat(rest_w),
                 rest_w,
                 palette.rule(),
             );
@@ -233,6 +238,7 @@ fn paint_tab_pills(
     active_tab_idx: usize,
     sep: &str,
     palette: &EditorialPalette,
+    ascii: bool,
     hover_pos: Option<Position>,
     hitmap: &mut HitMap,
 ) {
@@ -254,9 +260,12 @@ fn paint_tab_pills(
         }
         let is_active = idx == active_tab_idx;
         let label = if is_active && avail >= 4 {
-            format!(" {} ", truncate_width(&tab.title, avail.saturating_sub(2)))
+            format!(
+                " {} ",
+                truncate_width_ascii(&tab.title, avail.saturating_sub(2), ascii)
+            )
         } else {
-            truncate_width(&tab.title, avail)
+            truncate_width_ascii(&tab.title, avail, ascii)
         };
         let lw = u16::try_from(UnicodeWidthStr::width(label.as_str())).unwrap_or(0);
         if lw == 0 {

@@ -173,7 +173,7 @@ const ACTIONS: &[ActionDescriptor<GdocsActionId, FocusPane>] = &[
         keys: &["Tab"],
         leader: None,
         chord: None,
-        label: "Cycle focus (Docs -> Outline -> Reader -> Comments)",
+        label: "Cycle focus between visible panes",
         group: "Navigation",
         scopes: &[],
         priority: 16,

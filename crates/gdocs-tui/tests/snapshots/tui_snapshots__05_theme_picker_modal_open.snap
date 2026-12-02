@@ -8,29 +8,29 @@ expression: buffer_to_text(&buf)
 │  ★ 2026 Q4 Product Roadmap   │  rev-demo-spec-42 · 4 sections · 860 chars · ~1 min                     ↗ Open [o]    │
 │  On-Call Incident Runbook…   │  ━━━━━━────────────────────────────────────────────────────────────────────────────   │
 │  주간 엔지니어링 회의록 (…   │  Overview & Architecture 🚀                                                           │
-│                              │  ──────────────────────────                                                           │
 │                          ╭ Theme Picker (16) ─────────────────────────────────────────────╮                          │
-│                          │ / Type / to filter themes...                                   │ 지 🚀 및 한글 UTF-16     │
-│                          │  Default (Terminal)       ░░ ██ ██ ██ ░░ [Term]                │P tools. See Google       │
-│                          │  Midnight Dark            ██ ██ ██ ██ ██ [Dark]                │                          │
+│                          │ / Type / to filter themes...                                   │                          │
+│                          │  Default (Terminal)       ░░ ██ ██ ██ ░░ [Term]                │ 지 🚀 및 한글 UTF-16     │
+│                          │  Midnight Dark            ██ ██ ██ ██ ██ [Dark]                │P tools. See Google       │
 │                          │  Obsidian Dark            ██ ██ ██ ██ ██ [Dark]                │                          │
 │                          │  Daylight Light           ██ ██ ██ ██ ██ [Light]               │                          │
 │                          │  Warm Paper               ██ ██ ██ ██ ██ [Light]               │                          │
-│─ Outline ────────────────│  Catppuccin Mocha         ██ ██ ██ ██ ██ [Dark]                │tatus                     │
-│┃ Overview & Architecture │  Catppuccin Latte         ██ ██ ██ ██ ██ [Light]               │─────                     │
-│    Core Components       │  Tokyo Night              ██ ██ ██ ██ ██ [Dark]                │eady                      │
-│      Safety Invariants   │  Gruvbox Dark             ██ ██ ██ ██ ██ [Dark]                │eady                      │
-│    Launch Checklist      │  Gruvbox Light            ██ ██ ██ ██ ██ [Light]               │eady                      │
-│                          │  Nord                     ██ ██ ██ ██ ██ [Dark]                │                          │
+│                          │  Catppuccin Mocha         ██ ██ ██ ██ ██ [Dark]                │                          │
+│─ Outline ────────────────│  Catppuccin Latte         ██ ██ ██ ██ ██ [Light]               │tatus                     │
+│┃ Overview & Architecture │  Tokyo Night              ██ ██ ██ ██ ██ [Dark]                │─────                     │
+│    Core Components       │  Gruvbox Dark             ██ ██ ██ ██ ██ [Dark]                │eady                      │
+│      Safety Invariants   │  Gruvbox Light            ██ ██ ██ ██ ██ [Light]               │eady                      │
+│    Launch Checklist      │  Nord                     ██ ██ ██ ██ ██ [Dark]                │eady                      │
 │                          │  Dracula                  ██ ██ ██ ██ ██ [Dark]                │                          │
 │                          │  Everforest Dark          ██ ██ ██ ██ ██ [Dark]                │                          │
 │                          │  Rosé Pine                ██ ██ ██ ██ ██ [Dark]                │                          │
 │                          │  Editorial Dark           ░░ ██ ██ ██ ██ [Dark]                │                          │
-│                          │▶ Editorial Light          ░░ ██ ██ ██ ██ [Light]               │lock                      │
-│                          │                                                                │                          │
+│                          │▶ Editorial Light          ░░ ██ ██ ██ ██ [Light]               │                          │
+│                          │                                                                │lock                      │
 │                          │                                                                │                          │
 │                          │ ↑/↓ Live Preview · Enter Save · / Filter · Esc Revert          │                          │
 │                          ╰────────────────────────────────────────────────────────────────╯                          │
+│                              │  ☑ Implement google-core foundation                                                   │
 │                              │  ☑ Add UTF-16 dry-run unified diff                                                    │
 │                              │  ☐ Ship Wave G2-2 rtt editorial TUI                                                   │
 │                              │                                                                                       │

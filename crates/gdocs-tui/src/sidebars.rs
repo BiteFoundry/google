@@ -7,7 +7,7 @@ use ratatui::layout::Rect;
 use unicode_width::UnicodeWidthStr;
 
 use crate::chrome::{
-    format_thousands, render_hairline_scrollbar, render_section_header, truncate_width,
+    format_thousands, render_hairline_scrollbar, render_section_header, truncate_width_ascii,
 };
 use crate::doc_view::wrap_plain_text;
 use crate::hitmap::{HitTarget, ScrollId};
@@ -48,7 +48,9 @@ pub fn render_docs_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     state.metrics.left_area = area;
     let header_rect = Rect::new(area.x, area.y, area.width, 1);
     let title = format!("Documents ({})", state.docs.len());
-    let frame_styles = state.palette.frame_styles();
+    let ascii = state.icons.is_ascii();
+    let mut frame_styles = state.palette.frame_styles();
+    frame_styles.ascii = ascii;
     render_section_header(
         buf,
         header_rect,
@@ -96,7 +98,8 @@ pub fn render_docs_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         let mut rem_w = text_w;
         if selected {
             let bar_style = state.palette.active_bar().bg(style.bg.unwrap_or_default());
-            buf.set_stringn(cx, y, "┃ ", 2.min(rem_w), bar_style);
+            let bar = if ascii { "| " } else { "┃ " };
+            buf.set_stringn(cx, y, bar, 2.min(rem_w), bar_style);
         } else {
             buf.set_stringn(cx, y, "  ", 2.min(rem_w), style);
         }
@@ -109,14 +112,14 @@ pub fn render_docs_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
             } else {
                 state.palette.star()
             };
-            let star_glyph = if state.icons.is_ascii() { "* " } else { "★ " };
+            let star_glyph = if ascii { "* " } else { "★ " };
             buf.set_stringn(cx, y, star_glyph, 2, star_style);
             cx = cx.saturating_add(2);
             rem_w = rem_w.saturating_sub(2);
         }
 
         if rem_w > 0 {
-            let label = truncate_width(&summary.title, rem_w);
+            let label = truncate_width_ascii(&summary.title, rem_w, ascii);
             let pad = rem_w.saturating_sub(UnicodeWidthStr::width(label.as_str()));
             buf.set_stringn(cx, y, format!("{label}{}", " ".repeat(pad)), rem_w, style);
         }
@@ -130,6 +133,7 @@ pub fn render_docs_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         geom,
         &state.palette,
         state.scrollbar_drag.active_id() == Some(ScrollId::Docs),
+        ascii,
     );
     if geom.is_scrollable() {
         state.hitmap.push(
@@ -150,7 +154,9 @@ pub fn render_outline_section(buf: &mut Buffer, area: Rect, state: &mut TuiState
     state.metrics.outline_area = area;
     state.clamp_outline_scroll();
     let header_rect = Rect::new(area.x, area.y, area.width, 1);
-    let frame_styles = state.palette.frame_styles();
+    let ascii = state.icons.is_ascii();
+    let mut frame_styles = state.palette.frame_styles();
+    frame_styles.ascii = ascii;
     render_section_header(
         buf,
         header_rect,
@@ -196,7 +202,7 @@ pub fn render_outline_section(buf: &mut Buffer, area: Rect, state: &mut TuiState
                         .saturating_add(kw)
                         .saturating_add(1),
                     y,
-                    truncate_width(v, val_w),
+                    truncate_width_ascii(v, val_w, ascii),
                     val_w,
                     p.body(),
                 );
@@ -239,14 +245,15 @@ pub fn render_outline_section(buf: &mut Buffer, area: Rect, state: &mut TuiState
             } else {
                 state.palette.active_bar()
             };
-            buf.set_stringn(area.x, y, "┃ ", 2.min(text_w), bar_style);
+            let bar = if ascii { "| " } else { "┃ " };
+            buf.set_stringn(area.x, y, bar, 2.min(text_w), bar_style);
         } else {
             buf.set_stringn(area.x, y, "  ", 2.min(text_w), style);
         }
         let rem_w = text_w.saturating_sub(2);
         if rem_w > 0 {
             let raw = format!("{}{}", " ".repeat(indent), sec.heading);
-            let label = truncate_width(&raw, rem_w);
+            let label = truncate_width_ascii(&raw, rem_w, ascii);
             let pad = rem_w.saturating_sub(UnicodeWidthStr::width(label.as_str()));
             buf.set_stringn(
                 area.x.saturating_add(2),
@@ -271,7 +278,9 @@ pub fn render_right_comments(buf: &mut Buffer, area: Rect, state: &mut TuiState)
 
     let open_count = state.unresolved_comment_count();
     let header_title = format!("Comments ({open_count} open)");
-    let frame_styles = state.palette.frame_styles();
+    let ascii = state.icons.is_ascii();
+    let mut frame_styles = state.palette.frame_styles();
+    frame_styles.ascii = ascii;
     render_section_header(
         buf,
         Rect::new(area.x, area.y, area.width, 1),
@@ -318,7 +327,7 @@ pub fn render_right_comments(buf: &mut Buffer, area: Rect, state: &mut TuiState)
         Blank,
     }
 
-    let reply_prefix = if state.icons.is_ascii() { ">" } else { "↳" };
+    let reply_prefix = if ascii { ">" } else { "↳" };
     let mut lines: Vec<CommentLine> = Vec::new();
     for (c_idx, cmt) in state.comments.iter().enumerate() {
         let badge = if cmt.resolved {
@@ -399,7 +408,7 @@ pub fn render_right_comments(buf: &mut Buffer, area: Rect, state: &mut TuiState)
                     .map_or(("", false), |(s, r)| (s.as_str(), *r));
                 let badge_w = UnicodeWidthStr::width(badge_txt);
                 let author_budget = inner_w.saturating_sub(badge_w + 1).max(4);
-                let author = truncate_width(&line.text, author_budget);
+                let author = truncate_width_ascii(&line.text, author_budget, ascii);
                 let author_style = if is_selected {
                     state.palette.selected()
                 } else {
@@ -417,11 +426,12 @@ pub fn render_right_comments(buf: &mut Buffer, area: Rect, state: &mut TuiState)
                 }
             }
             CommentLineKind::Quote => {
-                buf.set_stringn(inner_x, y, "▎ ", 2, state.palette.quote_bar());
+                let bar = if ascii { "| " } else { "▎ " };
+                buf.set_stringn(inner_x, y, bar, 2, state.palette.quote_bar());
                 buf.set_stringn(
                     inner_x.saturating_add(2),
                     y,
-                    truncate_width(&line.text, inner_w.saturating_sub(2)),
+                    truncate_width_ascii(&line.text, inner_w.saturating_sub(2), ascii),
                     inner_w.saturating_sub(2),
                     state.palette.muted(),
                 );
@@ -430,7 +440,7 @@ pub fn render_right_comments(buf: &mut Buffer, area: Rect, state: &mut TuiState)
                 buf.set_stringn(
                     inner_x,
                     y,
-                    truncate_width(&line.text, inner_w),
+                    truncate_width_ascii(&line.text, inner_w, ascii),
                     inner_w,
                     state.palette.body(),
                 );
@@ -439,7 +449,7 @@ pub fn render_right_comments(buf: &mut Buffer, area: Rect, state: &mut TuiState)
                 buf.set_stringn(
                     inner_x.saturating_add(1),
                     y,
-                    truncate_width(&line.text, inner_w.saturating_sub(1)),
+                    truncate_width_ascii(&line.text, inner_w.saturating_sub(1), ascii),
                     inner_w.saturating_sub(1),
                     state.palette.primary(),
                 );
@@ -448,7 +458,7 @@ pub fn render_right_comments(buf: &mut Buffer, area: Rect, state: &mut TuiState)
                 buf.set_stringn(
                     inner_x.saturating_add(2),
                     y,
-                    truncate_width(&line.text, inner_w.saturating_sub(2)),
+                    truncate_width_ascii(&line.text, inner_w.saturating_sub(2), ascii),
                     inner_w.saturating_sub(2),
                     state.palette.muted(),
                 );
@@ -470,6 +480,7 @@ pub fn render_right_comments(buf: &mut Buffer, area: Rect, state: &mut TuiState)
         geom,
         &state.palette,
         state.scrollbar_drag.active_id() == Some(ScrollId::Comments),
+        ascii,
     );
     if geom.is_scrollable() {
         state.hitmap.push(

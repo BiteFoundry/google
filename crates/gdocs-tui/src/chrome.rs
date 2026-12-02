@@ -8,10 +8,11 @@ use crate::palette::EditorialPalette;
 pub use bitefoundry_tui_chrome::{
     centered_modal_rect, clear_box_area, draw_rounded_frame, format_thousands, middle_truncate,
     paint_vertical_divider, render_confirm_modal, render_confirm_modal_with_layout,
-    render_help_modal, render_responsive_keycap_hints, render_section_header,
-    render_which_key_for_leader, truncate_width, wrap_plain_text, ConfirmFriction,
-    ConfirmModalLayout, ConfirmOutcome, ConfirmSpec, FrameHeader, FrameHint, FrameStyles, FrameTab,
-    HelpModalConfig, IconSet, LeaderState, ASCII_ICONS, UNICODE_ICONS, WHICH_KEY_TIMEOUT,
+    render_help_modal, render_responsive_keycap_hints, render_responsive_keycap_hints_with_ascii,
+    render_section_header, render_which_key_for_leader, truncate_width, truncate_width_ascii,
+    wrap_plain_text, ConfirmFriction, ConfirmModalLayout, ConfirmOutcome, ConfirmSpec, FrameHeader,
+    FrameHint, FrameStyles, FrameTab, HelpModalConfig, IconSet, LeaderState, ASCII_BORDER_SET,
+    ASCII_ICONS, UNICODE_ICONS, WHICH_KEY_TIMEOUT,
 };
 
 /// Renders RTT's ultra-clean bare single-cell `│` scrollbar thumb via `bitefoundry-tui-mouse`.
@@ -22,6 +23,7 @@ pub fn render_hairline_scrollbar(
     geom: ScrollbarGeom,
     palette: &EditorialPalette,
     dragging: bool,
+    ascii: bool,
 ) {
     let thumb = if dragging {
         palette.accent()
@@ -33,6 +35,10 @@ pub fn render_hairline_scrollbar(
         geom,
         thumb,
         palette.rule(),
-        ScrollbarStyle::BareHairline,
+        if ascii {
+            ScrollbarStyle::BareAscii
+        } else {
+            ScrollbarStyle::BareHairline
+        },
     );
 }

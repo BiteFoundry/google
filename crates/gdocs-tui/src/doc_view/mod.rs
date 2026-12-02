@@ -13,7 +13,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
-use crate::chrome::{render_hairline_scrollbar, truncate_width, IconSet};
+use crate::chrome::{render_hairline_scrollbar, truncate_width_ascii, IconSet};
 use crate::hitmap::{HitTarget, ScrollId};
 use crate::palette::EditorialPalette;
 use crate::state::TuiState;
@@ -101,10 +101,12 @@ pub fn render_doc_view(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     state.metrics.section_line_map = compiled.section_line_map;
 
     let max_scroll = total_lines.saturating_sub(viewport_rows);
+    let ascii = state.icons.is_ascii();
     if state.reader_scroll > max_scroll {
         state.reader_scroll = max_scroll;
     }
 
+    let links = &mut state.link_hits;
     for (row_offset, line) in compiled
         .lines
         .iter()
@@ -113,7 +115,7 @@ pub fn render_doc_view(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         .enumerate()
     {
         let y = body_y.saturating_add(row_offset as u16);
-        paint_line(buf, content_x, y, content_w, line, &mut state.link_hits);
+        paint_line(buf, content_x, y, content_w, line, links, ascii);
     }
 
     let track = Rect::new(track_x, body_y, 1, body_h);
@@ -123,6 +125,7 @@ pub fn render_doc_view(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         geom,
         &state.palette,
         state.scrollbar_drag.active_id() == Some(ScrollId::Reader),
+        ascii,
     );
     if geom.is_scrollable() {
         state.hitmap.push(
@@ -142,6 +145,7 @@ fn paint_line(
     max_w: u16,
     line: &RenderedLine,
     link_hits: &mut LinkHitMap,
+    ascii: bool,
 ) {
     let mut cx = start_x;
     let limit = start_x.saturating_add(max_w);
@@ -152,7 +156,7 @@ fn paint_line(
         let avail = usize::from(limit.saturating_sub(cx));
         let seg_w = UnicodeWidthStr::width(seg.text.as_str());
         let clipped = if seg_w > avail {
-            truncate_width(&seg.text, avail)
+            truncate_width_ascii(&seg.text, avail, ascii)
         } else {
             seg.text.clone()
         };
@@ -198,6 +202,7 @@ fn compile_doc_lines(
     palette: &EditorialPalette,
     icons: IconSet,
 ) -> CompiledDoc {
+    let ascii = icons.is_ascii();
     let mut lines: Vec<RenderedLine> = Vec::new();
     let mut section_line_map: Vec<(usize, usize)> = Vec::new();
 
@@ -221,7 +226,7 @@ fn compile_doc_lines(
 
         if in_code_block {
             let code_w = max_w.saturating_sub(2).max(4);
-            let padded = format!("  {}", truncate_width(raw, code_w));
+            let padded = format!("  {}", truncate_width_ascii(raw, code_w, ascii));
             lines.push(RenderedLine::plain(padded, palette.code_bg()));
             i += 1;
             continue;
@@ -245,7 +250,7 @@ fn compile_doc_lines(
                     break;
                 }
             }
-            render_table_block(&raw_lines[start..i], max_w, palette, &mut lines);
+            render_table_block(&raw_lines[start..i], max_w, palette, ascii, &mut lines);
             lines.push(RenderedLine::empty());
             continue;
         }
@@ -259,7 +264,7 @@ fn compile_doc_lines(
             if !banner_title.is_empty() && !is_banner_rule(banner_title) {
                 let level = if trimmed.starts_with('=') { 1 } else { 2 };
                 let line_idx =
-                    render_heading_lines(level, banner_title, max_w, palette, &mut lines);
+                    render_heading_lines(level, banner_title, max_w, palette, ascii, &mut lines);
                 if let Some(sec_pos) = doc.sections[next_section_cursor..]
                     .iter()
                     .position(|s| s.heading == banner_title && s.level == level)
@@ -276,7 +281,7 @@ fn compile_doc_lines(
         // Standalone horizontal rule (`---`, `===`, `***`) -> clean hairline
         if is_horizontal_rule(trimmed) {
             lines.push(RenderedLine::plain(
-                "─".repeat(max_w.min(48)),
+                if ascii { "-" } else { "─" }.repeat(max_w.min(48)),
                 palette.rule(),
             ));
             i += 1;
@@ -284,7 +289,8 @@ fn compile_doc_lines(
         }
 
         if let Some((level, heading_text)) = parse_heading_line(trimmed) {
-            let line_idx = render_heading_lines(level, heading_text, max_w, palette, &mut lines);
+            let line_idx =
+                render_heading_lines(level, heading_text, max_w, palette, ascii, &mut lines);
             if let Some(sec_pos) = doc.sections[next_section_cursor..]
                 .iter()
                 .position(|s| s.heading == heading_text && s.level == level)
@@ -312,7 +318,7 @@ fn compile_doc_lines(
                 ) {
                     let mut segs = Vec::with_capacity(wrapped.segments.len() + 1);
                     segs.push(StyledSegment {
-                        text: "┃ ".to_string(),
+                        text: if ascii { "| " } else { "┃ " }.to_string(),
                         style: palette.active_bar(),
                         link_url: None,
                     });
@@ -333,7 +339,7 @@ fn compile_doc_lines(
             {
                 let mut segs = Vec::with_capacity(wrapped.segments.len() + 1);
                 segs.push(StyledSegment {
-                    text: "▎ ".to_string(),
+                    text: if ascii { "| " } else { "▎ " }.to_string(),
                     style: palette.quote_bar(),
                     link_url: None,
                 });
@@ -407,7 +413,7 @@ fn compile_doc_lines(
     if let Some(hint) = doc.compact_hint.as_deref() {
         lines.push(RenderedLine::empty());
         lines.push(RenderedLine::plain(
-            truncate_width(&format!("{} {hint}", icons.info), max_w),
+            truncate_width_ascii(&format!("{} {hint}", icons.info), max_w, ascii),
             palette.badge_warn(),
         ));
     }

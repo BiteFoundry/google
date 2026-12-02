@@ -10,12 +10,12 @@ use unicode_width::UnicodeWidthStr;
 use crate::actions_registry::{leader_title, responsive_hint_tiers, GDOCS_ACTIONS};
 use crate::chrome::{
     draw_rounded_frame, middle_truncate, paint_vertical_divider, render_confirm_modal_with_layout,
-    render_responsive_keycap_hints, render_which_key_for_leader, truncate_width,
+    render_responsive_keycap_hints_with_ascii, render_which_key_for_leader, truncate_width_ascii,
     ConfirmModalLayout, FrameHeader, FrameHint,
 };
 use crate::doc_view::render_doc_view;
 use crate::hitmap::{ButtonId, DividerId, HitTarget};
-use crate::overlays::{render_onboarding, render_overlay};
+use crate::overlays::{ascii_kit_overlay, render_onboarding, render_overlay};
 use crate::sidebars::{
     render_docs_section, render_left_sidebar, render_outline_section, render_right_comments,
 };
@@ -64,6 +64,9 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
     };
 
     let title_prefix = format!("{} gdocs", state.icons.doc);
+    let ascii = state.icons.is_ascii();
+    let mut frame_styles = state.palette.frame_styles();
+    frame_styles.ascii = ascii;
 
     let workspace_inner = if state.onboarding {
         let hints = vec![
@@ -86,7 +89,6 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
             tabs: &[],
             hints: &hints,
         };
-        let frame_styles = state.palette.frame_styles();
         let inner = draw_rounded_frame(
             frame.buffer_mut(),
             frame_area,
@@ -106,7 +108,7 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
                 state.palette.warn_pill(),
             )
         } else if state.account_label.eq_ignore_ascii_case("public") {
-            let dot = if state.icons.is_ascii() { "o" } else { "○" };
+            let dot = if ascii { "o" } else { "○" };
             (format!(" {dot} Public "), state.palette.ok_pill())
         } else {
             (
@@ -115,8 +117,9 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
             )
         };
         let mode_label = if state.zoomed_pane.is_some() {
+            let sep = if ascii { " | " } else { " · " };
             format!(
-                "{} · {} ZOOM ",
+                "{}{sep}{} ZOOM ",
                 base_mode_label.trim_end(),
                 state.icons.zoom
             )
@@ -171,7 +174,6 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
             tabs: &[],
             hints: &hints,
         };
-        let frame_styles = state.palette.frame_styles();
         let inner = draw_rounded_frame(
             frame.buffer_mut(),
             frame_area,
@@ -190,7 +192,7 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
     render_status_bar(frame.buffer_mut(), status_area, state);
 
     // Floating modal overlay (guards CJK borders and clears background hitmap).
-    render_overlay(frame, area, state);
+    render_overlay(frame, frame_area, state);
 
     // Contextual `which-key` leader popup card (`g` Go / `y` Yank) when no modal is open.
     if !state.onboarding && !state.overlay.is_open() && state.pending_confirm.is_none() {
@@ -200,7 +202,7 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
             } else {
                 workspace_inner
             };
-            render_which_key_for_leader(
+            let popup = render_which_key_for_leader(
                 frame.buffer_mut(),
                 dock_area,
                 &GDOCS_ACTIONS,
@@ -209,6 +211,7 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
                 leader_title(leader.leader),
                 &state.palette.styles,
             );
+            ascii_kit_overlay(frame.buffer_mut(), popup.unwrap_or_default(), ascii);
         }
     }
 
@@ -222,6 +225,7 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
             &confirm.spec,
             &state.palette.styles,
         );
+        ascii_kit_overlay(frame.buffer_mut(), state.confirm_layout.modal, ascii);
     } else {
         state.confirm_layout = ConfirmModalLayout::default();
     }
@@ -234,7 +238,7 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
 
 fn render_too_small(buf: &mut Buffer, area: Rect, state: &TuiState) {
     let msg = format!("gdocs: resize >= {MIN_VIEWPORT_W}x{MIN_VIEWPORT_H}");
-    let fit = truncate_width(&msg, usize::from(area.width));
+    let fit = truncate_width_ascii(&msg, usize::from(area.width), state.icons.is_ascii());
     let w = u16::try_from(UnicodeWidthStr::width(fit.as_str())).unwrap_or(0);
     let x = area.x + area.width.saturating_sub(w) / 2;
     let y = area.y + area.height / 2;
@@ -331,7 +335,8 @@ fn render_workspace_panes(buf: &mut Buffer, inner: Rect, state: &mut TuiState) {
     render_left_sidebar(buf, left_rect, state);
 
     // Paint left vertical hairline divider `│` + generous 3-col hit rect
-    let frame_styles = state.palette.frame_styles();
+    let mut frame_styles = state.palette.frame_styles();
+    frame_styles.ascii = state.icons.is_ascii();
     paint_vertical_divider(
         buf,
         div_left_x,
@@ -381,18 +386,20 @@ fn render_narrow_strip(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     } else {
         format!("{}/{}", state.active_doc_idx + 1, state.docs.len())
     };
+    let ascii = state.icons.is_ascii();
+    let prefix = if ascii { " | " } else { " · § " };
     let sec_hint = state
         .active_doc
         .as_ref()
         .and_then(|d| d.sections.get(state.active_section_idx))
-        .map(|s| format!(" · § {}", s.heading))
+        .map(|s| format!("{prefix}{}", s.heading))
         .unwrap_or_default();
     let label = format!(" Doc {doc_pos}{sec_hint}");
     let w = usize::from(area.width);
     buf.set_stringn(
         area.x,
         area.y,
-        truncate_width(&label, w),
+        truncate_width_ascii(&label, w, ascii),
         w,
         state.palette.muted(),
     );
@@ -404,6 +411,7 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     }
     let y = area.y;
     let p = &state.palette;
+    let ascii = state.icons.is_ascii();
 
     // Right-aligned mouse toggle + widest-first responsive keycap-highlighted hints
     // derived from `GDOCS_ACTIONS` single-source-of-truth registry.
@@ -439,7 +447,7 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     let mouse_w = u16::try_from(UnicodeWidthStr::width(mouse_label)).unwrap_or(0);
     let hints_budget = area.width.saturating_sub(18).saturating_sub(mouse_w + 3);
     let right_edge = area.right().saturating_sub(1);
-    let hints_left = render_responsive_keycap_hints(
+    let hints_left = render_responsive_keycap_hints_with_ascii(
         buf,
         right_edge,
         y,
@@ -448,6 +456,7 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         p.keycap(),
         p.muted(),
         p.rule(),
+        ascii,
     );
     let mut right_x = if hints_left < right_edge {
         hints_left.saturating_sub(2)
@@ -485,11 +494,13 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     };
 
     let status_detail = if let Some(url) = state.link_hits.hovered_url(state.hover.pos) {
-        format!(
-            "{} {}",
-            state.icons.link,
-            middle_truncate(url, avail.saturating_sub(badge.len() + 6).max(10))
-        )
+        let budget = avail.saturating_sub(badge.len() + 6).max(10);
+        let preview = if ascii {
+            truncate_width_ascii(url, budget, true)
+        } else {
+            middle_truncate(url, budget)
+        };
+        format!("{} {preview}", state.icons.link)
     } else if let Some(toast) = state.toast.as_deref() {
         toast.to_string()
     } else {
@@ -510,7 +521,7 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         cx = cx.saturating_add(bw);
     }
     if cx.saturating_add(3) < left_limit {
-        buf.set_stringn(cx, y, " · ", 3, p.muted());
+        buf.set_stringn(cx, y, if ascii { " | " } else { " · " }, 3, p.muted());
         cx = cx.saturating_add(3);
         let detail_budget = usize::from(left_limit.saturating_sub(cx));
         let detail_style = if state.link_hits.hovered_url(state.hover.pos).is_some() {
@@ -523,7 +534,7 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         buf.set_stringn(
             cx,
             y,
-            truncate_width(&status_detail, detail_budget),
+            truncate_width_ascii(&status_detail, detail_budget, ascii),
             detail_budget,
             detail_style,
         );

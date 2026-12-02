@@ -5,7 +5,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 pub use bitefoundry_tui_chrome::wrap_plain_text;
 
-use crate::chrome::truncate_width;
+use crate::chrome::truncate_width_ascii;
 use crate::palette::EditorialPalette;
 
 #[derive(Debug, Clone)]
@@ -49,6 +49,7 @@ pub(crate) fn render_heading_lines(
     heading_text: &str,
     max_w: usize,
     palette: &EditorialPalette,
+    ascii: bool,
     out: &mut Vec<RenderedLine>,
 ) -> usize {
     if !out.is_empty() && out.last().is_some_and(|l| !l.segments.is_empty()) {
@@ -66,7 +67,7 @@ pub(crate) fn render_heading_lines(
     if level == 1 {
         let rule_len = UnicodeWidthStr::width(heading_text).clamp(8, max_w);
         out.push(RenderedLine::plain(
-            "─".repeat(rule_len),
+            if ascii { "-" } else { "─" }.repeat(rule_len),
             palette.brand_rule(),
         ));
     }
@@ -78,6 +79,7 @@ pub(crate) fn render_table_block(
     rows: &[&str],
     max_w: usize,
     palette: &EditorialPalette,
+    ascii: bool,
     out: &mut Vec<RenderedLine>,
 ) {
     let mut parsed_rows: Vec<Vec<String>> = Vec::new();
@@ -132,13 +134,13 @@ pub(crate) fn render_table_block(
         for (c_idx, col_w) in col_widths.iter().enumerate() {
             if c_idx > 0 {
                 segs.push(StyledSegment {
-                    text: " │ ".to_string(),
+                    text: if ascii { " | " } else { " │ " }.to_string(),
                     style: palette.rule(),
                     link_url: None,
                 });
             }
             let raw_cell = row.get(c_idx).map_or("", String::as_str);
-            let fit = truncate_width(raw_cell, *col_w);
+            let fit = truncate_width_ascii(raw_cell, *col_w, ascii);
             let pad = col_w.saturating_sub(UnicodeWidthStr::width(fit.as_str()));
             segs.push(StyledSegment {
                 text: format!("{fit}{}", " ".repeat(pad)),
@@ -152,12 +154,12 @@ pub(crate) fn render_table_block(
             let mut rule_str = String::new();
             for (c_idx, col_w) in col_widths.iter().enumerate() {
                 if c_idx > 0 {
-                    rule_str.push_str("─┼─");
+                    rule_str.push_str(if ascii { "-+-" } else { "─┼─" });
                 }
-                rule_str.push_str(&"─".repeat(*col_w));
+                rule_str.push_str(&if ascii { "-" } else { "─" }.repeat(*col_w));
             }
             out.push(RenderedLine::plain(
-                truncate_width(&rule_str, max_w),
+                truncate_width_ascii(&rule_str, max_w, ascii),
                 palette.rule(),
             ));
         }
@@ -422,7 +424,14 @@ mod tests {
         let palette = EditorialPalette::resolve("editorial-light", &catalog, true, None);
         let mut out = Vec::new();
 
-        let h1_idx = render_heading_lines(1, "Overview & Architecture 🚀", 60, &palette, &mut out);
+        let h1_idx = render_heading_lines(
+            1,
+            "Overview & Architecture 🚀",
+            60,
+            &palette,
+            false,
+            &mut out,
+        );
         assert_eq!(h1_idx, 0);
         assert_eq!(out[0].segments[0].text, "Overview & Architecture 🚀");
         assert_eq!(out[0].segments[0].style, palette.accent());
@@ -430,7 +439,7 @@ mod tests {
 
         out.push(RenderedLine::plain("Body paragraph", palette.body()));
 
-        let h2_idx = render_heading_lines(2, "Core Components", 60, &palette, &mut out);
+        let h2_idx = render_heading_lines(2, "Core Components", 60, &palette, false, &mut out);
         // Blank breathing line inserted above H2 after non-empty body paragraph.
         assert!(out[h2_idx - 1].segments.is_empty());
         assert_eq!(out[h2_idx].segments[0].text, "Core Components");
@@ -439,7 +448,7 @@ mod tests {
 
         out.push(RenderedLine::plain("Details", palette.body()));
 
-        let h3_idx = render_heading_lines(3, "Safety Invariants", 60, &palette, &mut out);
+        let h3_idx = render_heading_lines(3, "Safety Invariants", 60, &palette, false, &mut out);
         assert!(out[h3_idx - 1].segments.is_empty());
         assert_eq!(out[h3_idx].segments[0].text, "Safety Invariants");
         assert!(!out[h3_idx].segments[0].text.contains('#'));

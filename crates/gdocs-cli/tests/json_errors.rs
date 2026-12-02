@@ -1,12 +1,43 @@
 //! End-to-end binary tests verifying `--json` / `-j` error envelopes on `stdout`
 //! and clean human-readable errors on `stderr`.
 
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
 fn gdocs_bin() -> Command {
     Command::new(env!("CARGO_BIN_EXE_gdocs"))
+}
+
+#[test]
+fn demo_mcp_get_doc_preserves_json_when_output_is_truncated() {
+    let mut child = gdocs_bin()
+        .args(["--demo", "mcp", "--max-output-chars", "400"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn gdocs mcp");
+    let request = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "get_doc",
+            "arguments": {"doc": gdocs_core::DEMO_DOC_SPEC_ID, "full": true}
+        }
+    });
+    writeln!(child.stdin.take().expect("stdin"), "{request}").expect("send get_doc");
+    let output = child.wait_with_output().expect("gdocs mcp output");
+    assert!(output.status.success());
+    let response: Value = serde_json::from_slice(&output.stdout).expect("JSON-RPC response");
+    let result = &response["result"];
+    assert_eq!(result["isError"], false);
+    let text = result["content"][0]["text"].as_str().expect("text content");
+    assert!(text.chars().count() <= 400);
+    let document: Value = serde_json::from_str(text).expect("valid JSON tool content");
+    assert!(document["truncated"].is_object(), "{document}");
+    assert_eq!(result["structuredContent"], document);
 }
 
 #[test]

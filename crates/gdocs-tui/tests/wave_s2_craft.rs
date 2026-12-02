@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use gdocs_core::{DemoWorkspace, ParseOptions, DEMO_DOC_SPEC_ID};
 use gdocs_tui::{
     build_edit_confirm, handle_key_event, render, render_doc_ansi_string, resolve_print_color_tier,
-    ConfirmFriction, EditorialPalette, FocusPane, GdocsActionId, IconSet, LeaderState,
+    ConfirmFriction, EditorialPalette, FocusPane, GdocsActionId, HitTarget, IconSet, LeaderState,
     TerminalColorTier, TuiState, ASCII_ICONS, GDOCS_ACTIONS, UNICODE_ICONS, WHICH_KEY_TIMEOUT,
 };
 use ratatui::backend::TestBackend;
@@ -52,6 +52,76 @@ fn buffer_to_text(buf: &Buffer) -> String {
 
 fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
     KeyEvent::new(code, modifiers)
+}
+
+#[test]
+fn no_nerd_fonts_renders_ascii_workspace_chrome_and_preserves_document_text() {
+    let mut state = TuiState::new_demo("editorial-light", None);
+    state.icons = IconSet::resolve_with_env(true, None, None);
+    state.show_comments = true;
+    let buf = draw_to_buffer(&mut state, 120, 44);
+    let rows = buffer_to_text(&buf);
+    let lines: Vec<_> = rows.lines().collect();
+    for row in [0, 42, 43] {
+        assert!(lines[row].is_ascii(), "row {row}: {}", lines[row]);
+    }
+    assert_eq!(buf[(0, 0)].symbol(), "+");
+    assert_eq!(buf[(0, 1)].symbol(), "|");
+    assert_eq!(buf[(state.metrics.reader_area.x - 1, 1)].symbol(), "|");
+    assert_eq!(buf[(state.metrics.comments_area.x - 1, 1)].symbol(), "|");
+    for (x, y, width) in [
+        (
+            state.metrics.left_area.x,
+            state.metrics.left_area.y,
+            state.metrics.left_area.width,
+        ),
+        (
+            state.metrics.outline_area.x,
+            state.metrics.outline_area.y,
+            state.metrics.outline_area.width,
+        ),
+        (
+            state.metrics.comments_area.x,
+            state.metrics.comments_area.y,
+            state.metrics.comments_area.width,
+        ),
+    ] {
+        assert!((x..x + width).all(|x| buf[(x, y)].symbol().is_ascii()));
+        assert_eq!(buf[(x + width - 1, y)].symbol(), "-");
+    }
+    assert!(rows.contains("이모지 🚀 및 한글"));
+}
+
+#[test]
+fn help_fits_60x20_inside_the_frame_and_shows_the_full_tab_label() {
+    for icons in [ASCII_ICONS, UNICODE_ICONS] {
+        let mut state = TuiState::new_demo("editorial-light", None);
+        state.icons = icons;
+        let base = draw_to_buffer(&mut state, 60, 20);
+        handle_key_event(&mut state, key(KeyCode::Char('?'), KeyModifiers::NONE));
+        let buf = draw_to_buffer(&mut state, 60, 20);
+        let Some(HitTarget::OverlayBody(modal)) = state.hitmap.hit(30, 9) else {
+            panic!("Help modal missing");
+        };
+        assert!(modal.bottom() <= 18);
+        assert_eq!(state.hitmap.hit(30, 19), Some(HitTarget::OverlayBackdrop));
+        for x in 0..60 {
+            assert_eq!(buf[(x, 18)], base[(x, 18)], "outer frame at column {x}");
+        }
+        let text = buffer_to_text(&buf);
+        assert!(
+            text.lines()
+                .any(|line| line.contains("Tab")
+                    && line.contains("Cycle focus between visible panes")),
+            "{text}"
+        );
+        if icons.is_ascii() {
+            assert!(
+                modal.positions().all(|pos| buf[pos].symbol().is_ascii()),
+                "{text}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -442,7 +512,11 @@ fn s2_6_four_tier_color_and_ascii_icon_matrix_renders_cleanly() {
             state.leader = Some(LeaderState::new('g', Instant::now()));
             let zoom_txt = buffer_to_text(&draw_to_buffer(&mut state, 120, 30));
             assert!(zoom_txt.contains("ZOOM"));
-            assert!(zoom_txt.contains("g · Go"));
+            assert!(zoom_txt.contains(if icons.is_ascii() {
+                "g | Go"
+            } else {
+                "g · Go"
+            }));
 
             state.leader = None;
             let doc = state.active_doc.clone().expect("active doc");

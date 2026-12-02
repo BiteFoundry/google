@@ -2,16 +2,18 @@
 //! `CommandPalette`, `Help`) with `clear_box_area` CJK border protection.
 
 use bitefoundry_theme::draw_theme_picker_layout;
+use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::symbols::border::ROUNDED;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
+use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
 use crate::actions_registry::GDOCS_ACTIONS;
 use crate::chrome::{
     centered_modal_rect, clear_box_area, render_help_modal as render_shared_help_modal,
-    truncate_width, HelpModalConfig,
+    truncate_width_ascii, HelpModalConfig, ASCII_BORDER_SET,
 };
 use crate::hitmap::{ButtonId, HitTarget};
 use crate::state::{OverlayState, TuiState};
@@ -30,6 +32,7 @@ pub fn render_onboarding(frame: &mut Frame, inner: Rect, state: &mut TuiState) {
     let buf = frame.buffer_mut();
     let p = &state.palette;
     let w = usize::from(col_w);
+    let ascii = state.icons.is_ascii();
 
     let mut row = y;
     let put = |buf: &mut ratatui::buffer::Buffer,
@@ -37,14 +40,17 @@ pub fn render_onboarding(frame: &mut Frame, inner: Rect, state: &mut TuiState) {
                text: &str,
                style: ratatui::style::Style| {
         if *r < inner.bottom() {
-            buf.set_stringn(x, *r, truncate_width(text, w), w, style);
+            buf.set_stringn(x, *r, truncate_width_ascii(text, w, ascii), w, style);
             *r = r.saturating_add(1);
         }
     };
 
-    let title_line = format!("{} gdocs — Google Docs in your terminal", state.icons.doc);
+    let dash = if ascii { "-" } else { "—" };
+    let doc = state.icons.doc;
+    let title_line = format!("{doc} gdocs {dash} Google Docs in your terminal");
     put(buf, &mut row, &title_line, p.accent());
-    put(buf, &mut row, &"━".repeat(w.min(40)), p.brand_rule());
+    let rule = if ascii { "=" } else { "━" }.repeat(w.min(40));
+    put(buf, &mut row, &rule, p.brand_rule());
     row = row.saturating_add(1);
 
     put(
@@ -135,7 +141,7 @@ pub fn render_overlay(frame: &mut Frame, area: Rect, state: &mut TuiState) {
     // Prevent click-through onto underlying panes or inline links while modal is open.
     state.hitmap.clear();
     state.link_hits.clear();
-    state.hitmap.push(area, HitTarget::OverlayBackdrop);
+    state.hitmap.push(frame.area(), HitTarget::OverlayBackdrop);
 
     // Take overlay temporarily to avoid simultaneous mutable borrows of `state`.
     let mut overlay = std::mem::take(&mut state.overlay);
@@ -149,6 +155,8 @@ pub fn render_overlay(frame: &mut Frame, area: Rect, state: &mut TuiState) {
                 state.palette.tokens(),
                 state.theme_picker_hover,
             );
+            let ascii = state.icons.is_ascii();
+            ascii_kit_overlay(frame.buffer_mut(), layout.modal_area, ascii);
             state
                 .hitmap
                 .push(layout.modal_area, HitTarget::OverlayBody(layout.modal_area));
@@ -171,6 +179,28 @@ pub fn render_overlay(frame: &mut Frame, area: Rect, state: &mut TuiState) {
     state.overlay = overlay;
 }
 
+// The theme, which-key, and confirm widgets use fixed one-cell chrome glyphs.
+pub(crate) fn ascii_kit_overlay(buf: &mut Buffer, area: Rect, ascii: bool) {
+    if !ascii {
+        return;
+    }
+    for pos in area.positions() {
+        let cell = &mut buf[pos];
+        let symbol = match cell.symbol() {
+            "╭" | "╮" | "╰" | "╯" => "+",
+            "─" => "-",
+            "│" | "▏" | "·" => "|",
+            "▶" => ">",
+            "•" | "▪" | "░" | "█" => "#",
+            "↑" => "^",
+            "↓" => "v",
+            "…" => ".",
+            _ => continue,
+        };
+        cell.set_symbol(symbol);
+    }
+}
+
 fn render_search_modal(
     frame: &mut Frame,
     area: Rect,
@@ -184,12 +214,13 @@ fn render_search_modal(
     state.hitmap.push(modal, HitTarget::OverlayBody(modal));
 
     let p = &state.palette;
+    let ascii = state.icons.is_ascii();
     let surface = p.modal_surface();
     let title = format!(" Search Documents ({}) ", hits.len());
     let block = Block::default()
         .title(Span::styled(title, p.primary_bold()))
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_set(if ascii { ASCII_BORDER_SET } else { ROUNDED })
         .border_style(p.rule_focused())
         .style(surface);
     let inner = block.inner(modal);
@@ -201,11 +232,11 @@ fn render_search_modal(
     let prompt_line = Line::from(vec![
         Span::styled(" / ", p.accent()),
         if query.is_empty() {
-            Span::styled("Type to search title or content (한글/FTS5)…", p.muted())
+            Span::styled("Type to search title or content (CJK/FTS5)...", p.muted())
         } else {
             Span::styled(query, p.primary())
         },
-        Span::styled("▏", p.accent()),
+        Span::styled(if ascii { "|" } else { "▏" }, p.accent()),
     ]);
     frame.render_widget(
         Paragraph::new(prompt_line).style(surface),
@@ -244,7 +275,7 @@ fn render_search_modal(
                 "  ".to_string()
             };
             let line_txt = format!("{prefix}{}  [{}]", hit.title, hit.source);
-            let fit = truncate_width(&line_txt, w);
+            let fit = truncate_width_ascii(&line_txt, w, ascii);
             let pad = w.saturating_sub(UnicodeWidthStr::width(fit.as_str()));
             buf.set_stringn(inner.x, y, format!("{fit}{}", " ".repeat(pad)), w, style);
             state.hitmap.push(row_rect, HitTarget::OverlayItem(idx));
@@ -252,10 +283,15 @@ fn render_search_modal(
     }
 
     let footer_y = inner.bottom().saturating_sub(1);
+    let hint = if ascii {
+        "^/v Select | Enter Open | Esc Close"
+    } else {
+        "↑/↓ Select · Enter Open · Esc Close"
+    };
     buf.set_stringn(
         inner.x.saturating_add(1),
         footer_y,
-        truncate_width("↑/↓ Select · Enter Open · Esc Close", w.saturating_sub(1)),
+        truncate_width_ascii(hint, w.saturating_sub(1), ascii),
         w.saturating_sub(1),
         p.muted(),
     );
@@ -274,11 +310,12 @@ fn render_command_palette_modal(
     state.hitmap.push(modal, HitTarget::OverlayBody(modal));
 
     let p = &state.palette;
+    let ascii = state.icons.is_ascii();
     let surface = p.modal_surface();
     let block = Block::default()
         .title(Span::styled(" Command Palette ", p.primary_bold()))
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_set(if ascii { ASCII_BORDER_SET } else { ROUNDED })
         .border_style(p.rule_focused())
         .style(surface);
     let inner = block.inner(modal);
@@ -290,11 +327,11 @@ fn render_command_palette_modal(
     let prompt = Line::from(vec![
         Span::styled(" > ", p.accent()),
         if query.is_empty() {
-            Span::styled("Filter commands…", p.muted())
+            Span::styled("Filter commands...", p.muted())
         } else {
             Span::styled(query, p.primary())
         },
-        Span::styled("▏", p.accent()),
+        Span::styled(if ascii { "|" } else { "▏" }, p.accent()),
     ]);
     frame.render_widget(
         Paragraph::new(prompt).style(surface),
@@ -326,7 +363,7 @@ fn render_command_palette_modal(
         } else {
             "  ".to_string()
         };
-        let left = truncate_width(&format!("{prefix}{}", cmd.label), label_budget);
+        let left = truncate_width_ascii(&format!("{prefix}{}", cmd.label), label_budget, ascii);
         let pad = w.saturating_sub(UnicodeWidthStr::width(left.as_str()) + sc_w + 1);
         let row_text = format!("{left}{}{sc} ", " ".repeat(pad));
         buf.set_stringn(inner.x, y, &row_text, w, style);
@@ -334,20 +371,27 @@ fn render_command_palette_modal(
     }
 
     let footer_y = inner.bottom().saturating_sub(1);
+    let hint = if ascii {
+        "^/v Navigate | Enter Run | Esc Close"
+    } else {
+        "↑/↓ Navigate · Enter Run · Esc Close"
+    };
     buf.set_stringn(
         inner.x.saturating_add(1),
         footer_y,
-        truncate_width("↑/↓ Navigate · Enter Run · Esc Close", w.saturating_sub(1)),
+        truncate_width_ascii(hint, w.saturating_sub(1), ascii),
         w.saturating_sub(1),
         p.muted(),
     );
 }
 
 fn render_help_modal(frame: &mut Frame, area: Rect, scroll: usize, state: &mut TuiState) {
+    let ascii = state.icons.is_ascii();
     let cfg = HelpModalConfig {
-        title: "gdocs Help — Keyboard & Mouse",
+        title: "gdocs Help - Keyboard & Mouse",
         scroll,
         two_column: true,
+        ascii,
     };
     let modal = render_shared_help_modal(
         frame.buffer_mut(),

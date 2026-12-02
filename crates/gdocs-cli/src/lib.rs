@@ -8,12 +8,12 @@
 pub mod auth_cmd;
 pub mod commands;
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::IsTerminal;
 
 use anyhow::Result;
 use bitefoundry_runtime::cli::JsonErrorEnvelope;
-use clap::{error::ErrorKind, Parser, Subcommand};
+use clap::{error::ErrorKind, CommandFactory, Parser, Subcommand};
 use gdocs_core::{ParseOptions, DEFAULT_COMPACT_CHARS};
 use google_core::GoogleError;
 
@@ -81,6 +81,22 @@ pub struct Cli {
 
     #[command(subcommand)]
     pub command: Option<Command>,
+}
+
+impl Cli {
+    /// Parses an invocation and checks that a document shortcut is used on its own.
+    pub fn try_parse_from(
+        args: impl IntoIterator<Item = impl Into<OsString> + Clone>,
+    ) -> Result<Self, clap::Error> {
+        let cli = <Self as Parser>::try_parse_from(args)?;
+        if cli.target.is_some() && cli.command.is_some() {
+            return Err(Self::command().error(
+                ErrorKind::ArgumentConflict,
+                "a document URL or ID cannot be combined with a subcommand",
+            ));
+        }
+        Ok(cli)
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -165,7 +181,7 @@ pub fn error_envelope(err: &anyhow::Error) -> JsonErrorEnvelope {
 
 /// Parses CLI arguments and runs the requested `gdocs` command or interactive TUI.
 pub async fn run() -> Result<()> {
-    let cli = match Cli::try_parse() {
+    let cli = match Cli::try_parse_from(std::env::args_os()) {
         Ok(cli) => cli,
         Err(err) => {
             if matches!(
@@ -335,6 +351,12 @@ mod tests {
                 ..
             }))
         ));
+    }
+
+    #[test]
+    fn rejects_target_before_subcommand() {
+        let err = Cli::try_parse_from(["gdocs", "--demo", "--json", "docs", "list"]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ArgumentConflict);
     }
 
     #[test]

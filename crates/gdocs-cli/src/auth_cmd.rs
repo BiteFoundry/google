@@ -424,13 +424,14 @@ pub async fn run_doctor(ctx: &GlobalContext, args: DoctorArgs) -> Result<()> {
     let store = KeyringTokenStore::new(&config_dir);
     let has_token = store.load(account).ok().flatten().is_some();
 
-    let db_status = if db_path.exists() {
-        GoogleStorage::open(&db_path)
-            .and_then(|s| Ok((s.schema_version()?, s.journal_mode()?)))
-            .ok()
-    } else {
-        None
-    };
+    let db_status = db_path.exists().then(|| {
+        GoogleStorage::open(&db_path).and_then(|s| Ok((s.schema_version()?, s.journal_mode()?)))
+    });
+    let db_error = db_status.as_ref().and_then(|status| status.as_ref().err());
+    let db_status = db_status.as_ref().and_then(|status| status.as_ref().ok());
+    let db_on_network_fs = bitefoundry_sqlite::is_network_filesystem(&db_path);
+    let db_journal_hint = db_on_network_fs
+        .then_some("SQLite uses journal_mode=DELETE for safer locking on network filesystems.");
 
     let auth_mode = profile_opt.map(|p| p.auth_mode);
     let quota_project_id = profile_opt.and_then(resolve_effective_quota_project);
@@ -469,8 +470,11 @@ pub async fn run_doctor(ctx: &GlobalContext, args: DoctorArgs) -> Result<()> {
         "has_token": has_token,
         "cache_db_path": db_path.display().to_string(),
         "cache_db_exists": db_path.exists(),
-        "cache_schema_version": db_status.as_ref().map(|(v, _)| *v),
-        "cache_journal_mode": db_status.as_ref().map(|(_, m)| m.as_str()),
+        "db_on_network_fs": db_on_network_fs,
+        "cache_journal_mode_hint": db_journal_hint,
+        "cache_db_error": db_error.map(ToString::to_string),
+        "cache_schema_version": db_status.map(|(v, _)| *v),
+        "cache_journal_mode": db_status.map(|(_, m)| m.as_str()),
         "demo_mode": ctx.demo,
         "probe": probe_result,
     });
@@ -504,8 +508,15 @@ pub async fn run_doctor(ctx: &GlobalContext, args: DoctorArgs) -> Result<()> {
         db_path.display(),
         db_path.exists()
     );
+    println!("  Cache DB on network filesystem: {db_on_network_fs}");
+    if let Some(hint) = db_journal_hint {
+        println!("  Hint: {hint}");
+    }
     if let Some((ver, mode)) = db_status {
         println!("  SQLite: schema v{ver}, journal_mode={mode}");
+    }
+    if let Some(err) = db_error {
+        println!("  Cache DB error: {err}");
     }
     if let Some(probe) = probe_result {
         if probe["ok"].as_bool() == Some(true) {

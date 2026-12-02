@@ -222,7 +222,7 @@ impl GdocsMcpHandler {
             )
             .await
             .map_err(map_google_error)?;
-        ToolCallOutput::json_pretty(&detail)
+        ToolCallOutput::json_structured(&detail)
     }
 
     async fn tool_list_doc_sections(&self, args: Args<'_>) -> McpResult<ToolCallOutput> {
@@ -233,7 +233,7 @@ impl GdocsMcpHandler {
             .list_sections(&doc, tab.as_deref())
             .await
             .map_err(map_google_error)?;
-        ToolCallOutput::json_pretty(&json!({ "sections": sections }))
+        ToolCallOutput::json_structured(&json!({ "sections": sections }))
     }
 
     async fn tool_list_docs(&self, args: Args<'_>) -> McpResult<ToolCallOutput> {
@@ -251,7 +251,7 @@ impl GdocsMcpHandler {
             )
             .await
             .map_err(map_google_error)?;
-        ToolCallOutput::json_pretty(&json!({ "docs": docs }))
+        ToolCallOutput::json_structured(&json!({ "docs": docs }))
     }
 
     async fn tool_search_docs(&self, args: Args<'_>) -> McpResult<ToolCallOutput> {
@@ -263,7 +263,7 @@ impl GdocsMcpHandler {
             .search_docs(&query, remote, limit)
             .await
             .map_err(map_google_error)?;
-        ToolCallOutput::json_pretty(&json!({ "query": query, "hits": hits }))
+        ToolCallOutput::json_structured(&json!({ "query": query, "hits": hits }))
     }
 
     async fn tool_list_doc_comments(&self, args: Args<'_>) -> McpResult<ToolCallOutput> {
@@ -274,12 +274,12 @@ impl GdocsMcpHandler {
             .list_comments(&doc, unresolved_only)
             .await
             .map_err(map_google_error)?;
-        ToolCallOutput::json_pretty(&json!({ "comments": comments }))
+        ToolCallOutput::json_structured(&json!({ "comments": comments }))
     }
 
     fn tool_status(&self) -> McpResult<ToolCallOutput> {
         let status = self.service.status().map_err(map_google_error)?;
-        ToolCallOutput::json_pretty(&status)
+        ToolCallOutput::json_structured(&status)
     }
 
     async fn tool_create_doc(&self, args: Args<'_>) -> McpResult<ToolCallOutput> {
@@ -291,7 +291,7 @@ impl GdocsMcpHandler {
             .create_doc(&title, parent_id.as_deref(), markdown.as_deref())
             .await
             .map_err(map_google_error)?;
-        ToolCallOutput::json_pretty(&created)
+        ToolCallOutput::json_structured(&created)
     }
 
     async fn tool_append_doc_markdown(&self, args: Args<'_>) -> McpResult<ToolCallOutput> {
@@ -311,7 +311,7 @@ impl GdocsMcpHandler {
             )
             .await
             .map_err(map_google_error)?;
-        ToolCallOutput::json_pretty(&res)
+        ToolCallOutput::json_structured(&res)
     }
 
     async fn tool_replace_doc_section(&self, args: Args<'_>) -> McpResult<ToolCallOutput> {
@@ -333,7 +333,7 @@ impl GdocsMcpHandler {
             )
             .await
             .map_err(map_google_error)?;
-        ToolCallOutput::json_pretty(&res)
+        ToolCallOutput::json_structured(&res)
     }
 
     async fn tool_replace_doc_text(&self, args: Args<'_>) -> McpResult<ToolCallOutput> {
@@ -357,6 +357,6 @@ impl GdocsMcpHandler {
             )
             .await
             .map_err(map_google_error)?;
-        ToolCallOutput::json_pretty(&res)
+        ToolCallOutput::json_structured(&res)
     }
 }

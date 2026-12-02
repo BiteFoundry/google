@@ -34,6 +34,8 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
     state.link_hits.clear();
     state.metrics.viewport_width = area.width;
     state.metrics.viewport_height = area.height;
+    state.metrics.left_area = Rect::ZERO;
+    state.metrics.outline_area = Rect::ZERO;
 
     // Paint canvas background only for non-transparent themes (zero fill on editorial-*).
     let canvas_style = state.palette.canvas();
@@ -251,18 +253,11 @@ fn render_workspace_panes(buf: &mut Buffer, inner: Rect, state: &mut TuiState) {
     if let Some(zoomed) = state.zoomed_pane {
         state.metrics.left_width = 0;
         state.metrics.right_width = 0;
-        state.metrics.left_area = Rect::ZERO;
         state.metrics.reader_area = Rect::ZERO;
         state.metrics.comments_area = Rect::ZERO;
         match zoomed {
-            FocusPane::Docs => {
-                state.metrics.left_area = inner;
-                render_docs_section(buf, inner, state);
-            }
-            FocusPane::Outline => {
-                state.metrics.left_area = inner;
-                render_outline_section(buf, inner, state);
-            }
+            FocusPane::Docs => render_docs_section(buf, inner, state),
+            FocusPane::Outline => render_outline_section(buf, inner, state),
             FocusPane::Reader => {
                 render_doc_view(buf, inner, state);
             }
@@ -276,7 +271,6 @@ fn render_workspace_panes(buf: &mut Buffer, inner: Rect, state: &mut TuiState) {
     if narrow {
         state.metrics.left_width = 0;
         state.metrics.right_width = 0;
-        state.metrics.left_area = Rect::ZERO;
         // Compact 1-row doc switcher strip at top of narrow viewport
         render_narrow_strip(buf, Rect::new(inner.x, inner.y, inner.width, 1), state);
         let body_rect = Rect::new(

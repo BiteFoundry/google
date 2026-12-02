@@ -179,6 +179,7 @@ async fn handle_workspace_refresh(state: &mut TuiState, service: Option<&GdocsSe
             state.active_doc = active_doc;
             state.comments = comments;
             state.active_section_idx = 0;
+            state.outline_scroll = 0;
             state.active_comment_idx = 0;
             state.comments_scroll = 0;
             state.clamp_scrolls();
@@ -209,6 +210,7 @@ async fn handle_doc_load(
                 .position(|t| t.tab_id == detail.tab_id)
                 .unwrap_or(0);
             state.active_doc = Some(detail);
+            state.outline_scroll = 0;
             state.comments = svc.list_comments(&doc_id, false).await.unwrap_or_default();
             state.toast = None;
         }

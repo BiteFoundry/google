@@ -282,10 +282,12 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
         return Ok(());
     }
 
-    let service = if ctx.demo || ctx.public {
-        Some(build_service(&ctx, false)?)
-    } else {
-        build_service(&ctx, false).ok()
+    let service = match build_service(&ctx, false) {
+        Ok(service) => Some(service),
+        Err(err) => match err.downcast_ref::<GoogleError>() {
+            Some(GoogleError::AuthRequired { .. }) => None,
+            _ => return Err(err),
+        },
     };
     let launch = gdocs_tui::TuiLaunchConfig {
         demo: ctx.demo,

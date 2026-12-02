@@ -18,8 +18,6 @@ pub fn render_left_sidebar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     if area.width < 8 || area.height < 4 {
         return;
     }
-    state.metrics.left_area = area;
-
     // Split vertically: adapt Documents height when only 1-2 docs are loaded so the left
     // sidebar never wastes half its height on empty space above Outline.
     let docs_h = if state.docs.len() <= 2 {
@@ -47,6 +45,7 @@ pub fn render_docs_section(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     if area.height < 2 {
         return;
     }
+    state.metrics.left_area = area;
     let header_rect = Rect::new(area.x, area.y, area.width, 1);
     let title = format!("Documents ({})", state.docs.len());
     let frame_styles = state.palette.frame_styles();
@@ -148,6 +147,8 @@ pub fn render_outline_section(buf: &mut Buffer, area: Rect, state: &mut TuiState
     if area.height < 2 {
         return;
     }
+    state.metrics.outline_area = area;
+    state.clamp_outline_scroll();
     let header_rect = Rect::new(area.x, area.y, area.width, 1);
     let frame_styles = state.palette.frame_styles();
     render_section_header(
@@ -205,10 +206,16 @@ pub fn render_outline_section(buf: &mut Buffer, area: Rect, state: &mut TuiState
     }
 
     let text_w = usize::from(area.width.saturating_sub(1));
-    for (row_offset, sec) in doc.sections.iter().enumerate().take(list_h) {
-        let y = list_y.saturating_add(row_offset as u16);
+    for (section_idx, sec) in doc
+        .sections
+        .iter()
+        .enumerate()
+        .skip(state.outline_scroll)
+        .take(list_h)
+    {
+        let y = list_y.saturating_add((section_idx - state.outline_scroll) as u16);
         let row_rect = Rect::new(area.x, y, area.width.saturating_sub(1), 1);
-        let active = row_offset == state.active_section_idx;
+        let active = section_idx == state.active_section_idx;
         let hovered = !active && state.hover.is_hovered(row_rect);
 
         let indent = usize::from(sec.level.saturating_sub(1)).min(3) * 2;
@@ -251,7 +258,7 @@ pub fn render_outline_section(buf: &mut Buffer, area: Rect, state: &mut TuiState
         }
         state
             .hitmap
-            .push(row_rect, HitTarget::SectionRow(row_offset));
+            .push(row_rect, HitTarget::SectionRow(section_idx));
     }
 }
 

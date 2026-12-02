@@ -21,6 +21,43 @@ fn opens_wal_database_and_applies_schema_v1_idempotently() {
 }
 
 #[test]
+fn quarantines_a_zeroed_database_and_reopens_with_a_fresh_schema() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("cache.db");
+    let corrupt_bytes = [0u8; 4096];
+    std::fs::write(&db_path, corrupt_bytes).unwrap();
+
+    let storage = GoogleStorage::open(&db_path).unwrap();
+    assert_eq!(storage.schema_version().unwrap(), SCHEMA_VERSION);
+    assert!(std::fs::read(&db_path)
+        .unwrap()
+        .starts_with(b"SQLite format 3\0"));
+    let backups: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("cache.db.corrupt-")
+        })
+        .collect();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(std::fs::read(backups[0].path()).unwrap(), corrupt_bytes);
+}
+
+#[test]
+fn directory_at_cache_path_reports_an_error_without_quarantining_it() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("cache.db");
+    std::fs::create_dir(&db_path).unwrap();
+
+    assert!(GoogleStorage::open(&db_path).is_err());
+    assert!(db_path.is_dir());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
 fn fts5_search_and_korean_1_to_3_char_like_fallback() {
     let mut storage = GoogleStorage::open_in_memory().unwrap();
     storage

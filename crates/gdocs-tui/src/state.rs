@@ -197,6 +197,7 @@ pub struct LayoutMetrics {
     pub left_width: u16,
     pub right_width: u16,
     pub left_area: Rect,
+    pub outline_area: Rect,
     pub reader_area: Rect,
     pub comments_area: Rect,
     pub docs_viewport_rows: usize,
@@ -233,6 +234,7 @@ pub struct TuiState {
     pub right_width_override: Option<u16>,
     pub reader_scroll: usize,
     pub docs_scroll: usize,
+    pub outline_scroll: usize,
     pub comments_scroll: usize,
     pub overlay: OverlayState,
     pub onboarding: bool,
@@ -358,6 +360,7 @@ impl TuiState {
             right_width_override: None,
             reader_scroll: 0,
             docs_scroll: 0,
+            outline_scroll: 0,
             comments_scroll: 0,
             overlay: OverlayState::None,
             onboarding,
@@ -433,6 +436,7 @@ impl TuiState {
                 .unwrap_or(0);
             self.active_doc = Some(detail);
             self.reader_scroll = 0;
+            self.outline_scroll = 0;
             self.active_section_idx = 0;
         }
         self.comments = ws.list_comments(&doc_id, false).unwrap_or_default();
@@ -628,8 +632,17 @@ impl TuiState {
             .collect()
     }
 
+    pub(crate) fn clamp_outline_scroll(&mut self) {
+        let viewport = usize::from(self.metrics.outline_area.height.saturating_sub(1));
+        if viewport > 0 {
+            let sections = self.active_doc.as_ref().map_or(0, |doc| doc.sections.len());
+            self.outline_scroll = self.outline_scroll.min(sections.saturating_sub(viewport));
+        }
+    }
+
     /// Clamps all pane scroll offsets against the most recent rendered layout metrics.
     pub fn clamp_scrolls(&mut self) {
+        self.clamp_outline_scroll();
         let docs_max = self
             .metrics
             .docs_content_len

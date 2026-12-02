@@ -16,6 +16,7 @@ pub enum DividerId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ScrollId {
     Docs,
+    Outline,
     Reader,
     Comments,
 }

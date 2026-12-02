@@ -469,6 +469,27 @@ async fn mcp_registers_all_10_tools_and_executes_read_and_write() {
     )
     .await;
     assert_eq!(rep_txt_res["result"]["isError"], false);
+
+    for response in [
+        get_res,
+        sec_res,
+        list_res,
+        search_res,
+        cmt_res,
+        status_res,
+        create_res,
+        append_res,
+        rep_sec_res,
+        rep_txt_res,
+    ] {
+        let result = &response["result"];
+        assert!(result["structuredContent"].is_object());
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert_eq!(
+            result["structuredContent"],
+            serde_json::from_str::<Value>(text).unwrap()
+        );
+    }
 }
 
 #[tokio::test]

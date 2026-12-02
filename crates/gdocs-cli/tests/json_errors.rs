@@ -66,6 +66,60 @@ fn unauthenticated_list_with_json_flag_emits_not_authenticated_on_stdout() {
 }
 
 #[test]
+fn doctor_displays_cache_open_errors_in_json_and_text() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let account = format!("doctor-regression-{}", std::process::id());
+    let path = google_core::account_cache_db_path(tmp.path(), &account).unwrap();
+    std::fs::create_dir_all(path).unwrap();
+
+    let out = gdocs_bin()
+        .env("BITEFOUNDRY_GOOGLE_CONFIG_DIR", tmp.path())
+        .args(["--account", &account, "doctor", "--json"])
+        .output()
+        .expect("spawn gdocs doctor");
+    assert!(out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let error = report["cache_db_error"].as_str().unwrap();
+    assert!(error.contains("cache.db"));
+    assert!(report["db_on_network_fs"].is_boolean());
+    assert!(report["cache_schema_version"].is_null());
+
+    let out = gdocs_bin()
+        .env("BITEFOUNDRY_GOOGLE_CONFIG_DIR", tmp.path())
+        .args(["--account", &account, "doctor"])
+        .output()
+        .expect("spawn gdocs doctor");
+    assert!(out.status.success());
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains(&format!("Cache DB error: {error}")));
+    assert!(stdout.contains("Cache DB on network filesystem: "));
+}
+
+#[test]
+fn tui_startup_propagates_a_configured_accounts_cache_open_error() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut config = google_core::GoogleConfig::default();
+    config.accounts.insert(
+        config.active_account.clone(),
+        google_core::AccountProfile::default(),
+    );
+    config.save(tmp.path()).unwrap();
+    let path = google_core::account_cache_db_path(tmp.path(), &config.active_account).unwrap();
+    std::fs::create_dir_all(path).unwrap();
+
+    let out = gdocs_bin()
+        .env("BITEFOUNDRY_GOOGLE_CONFIG_DIR", tmp.path())
+        .output()
+        .expect("spawn gdocs");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains("SQLite") && stderr.contains("cache.db"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn invalid_cli_args_with_json_flag_emits_invalid_argument_on_stdout() {
     let out = gdocs_bin()
         .args(["docs", "read", "nonexistent-id-12345", "-j"])

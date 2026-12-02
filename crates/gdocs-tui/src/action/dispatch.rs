@@ -344,6 +344,8 @@ pub(crate) fn activate_focused(state: &mut TuiState) {
 pub(crate) fn scroll_at_position(state: &mut TuiState, pos: Position, delta: isize) {
     if state.metrics.comments_area.contains(pos) {
         adjust_scroll(state, ScrollId::Comments, delta);
+    } else if state.metrics.outline_area.contains(pos) {
+        adjust_scroll(state, ScrollId::Outline, delta);
     } else if state.metrics.left_area.contains(pos) {
         adjust_scroll(state, ScrollId::Docs, delta);
     } else {
@@ -354,6 +356,7 @@ pub(crate) fn scroll_at_position(state: &mut TuiState, pos: Position, delta: isi
 pub(crate) fn adjust_scroll(state: &mut TuiState, id: ScrollId, delta: isize) {
     let cur = match id {
         ScrollId::Docs => state.docs_scroll,
+        ScrollId::Outline => state.outline_scroll,
         ScrollId::Reader => state.reader_scroll,
         ScrollId::Comments => state.comments_scroll,
     };
@@ -368,6 +371,7 @@ pub(crate) fn adjust_scroll(state: &mut TuiState, id: ScrollId, delta: isize) {
 pub(crate) fn set_scroll(state: &mut TuiState, id: ScrollId, offset: usize) {
     match id {
         ScrollId::Docs => state.docs_scroll = offset,
+        ScrollId::Outline => state.outline_scroll = offset,
         ScrollId::Reader => state.reader_scroll = offset,
         ScrollId::Comments => state.comments_scroll = offset,
     }

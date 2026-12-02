@@ -371,7 +371,8 @@ async fn unauthenticated_mcp_reads_public_shared_doc_and_lists_sections() {
     let status_text = status_json["result"]["content"][0]["text"]
         .as_str()
         .unwrap();
-    assert!(status_text.contains("\"auth_mode\": \"public\""));
+    let status: Value = serde_json::from_str(status_text).unwrap();
+    assert_eq!(status["auth_mode"], "public");
 }
 
 #[tokio::test]

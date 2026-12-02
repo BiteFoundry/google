@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 bitefoundry-runtime = { workspace = true, features = ["cli"] }
+bitefoundry-sqlite.workspace = true
 clap.workspace = true
 dirs.workspace = true
 gdocs-core = { path = "../gdocs-core" }

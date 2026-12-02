@@ -113,8 +113,8 @@ pub struct SearchHit {
     pub used_fallback_like: bool,
 }
 
-/// Shared local SQLite cache shared by `gdocs`, `gsheets`, and `gdrive`, backed by
-/// [`bitefoundry_sqlite::SqlitePool`] (1 serialized writer + up to 4 concurrent WAL readers).
+/// Local SQLite cache for `gdocs`, `gsheets`, and `gdrive`, backed by
+/// [`bitefoundry_sqlite::SqlitePool`].
 #[derive(Debug, Clone)]
 pub struct GoogleStorage {
     pool: SqlitePool,
@@ -122,20 +122,37 @@ pub struct GoogleStorage {
 }
 
 impl GoogleStorage {
-    /// Opens (or creates) a WAL-mode SQLite cache database at `path` and applies migrations.
+    /// Opens or creates a SQLite cache database at `path` and applies migrations.
     pub fn open(path: &Path) -> Result<Self> {
-        let pool = SqlitePool::open(path).map_err(|err| GoogleError::Config(err.to_string()))?;
-        Self::init_pool(pool)
+        let open = || Self::init_pool(SqlitePool::open(path)?);
+        match open() {
+            Err(err) if bitefoundry_sqlite::is_corruption_error(&err) && path.exists() => {
+                match bitefoundry_sqlite::quarantine_corrupt_db(path) {
+                    Ok(backup) => {
+                        eprintln!("Quarantined corrupt SQLite cache at {backup:?}; reopening.");
+                        open()
+                    }
+                    Err(_) => Err(err),
+                }
+            }
+            result => result,
+        }
+        .map_err(Self::open_error)
     }
 
     /// Opens an isolated in-memory SQLite database (useful for tests and `--demo` mode).
     pub fn open_in_memory() -> Result<Self> {
-        let pool =
-            SqlitePool::open_in_memory().map_err(|err| GoogleError::Config(err.to_string()))?;
-        Self::init_pool(pool)
+        SqlitePool::open_in_memory()
+            .and_then(Self::init_pool)
+            .map_err(Self::open_error)
     }
 
-    fn init_pool(pool: SqlitePool) -> Result<Self> {
+    fn open_error(err: anyhow::Error) -> GoogleError {
+        err.downcast::<GoogleError>()
+            .unwrap_or_else(|err| GoogleError::Config(format!("{err:#}")))
+    }
+
+    fn init_pool(pool: SqlitePool) -> anyhow::Result<Self> {
         let fts_tokenizer = {
             let mut conn = pool.write_conn();
             run_migrations(
@@ -144,9 +161,9 @@ impl GoogleStorage {
                     tx.execute_batch(MIGRATION_V1_SQL)?;
                     Ok(())
                 })],
-            )
-            .map_err(|err| GoogleError::Config(err.to_string()))?;
-            ensure_fts5_table(&conn, "drive_fts", DRIVE_FTS_COLUMNS, None, None)?
+            )?;
+            ensure_fts5_table(&conn, "drive_fts", DRIVE_FTS_COLUMNS, None, None)
+                .map_err(GoogleError::from)?
         };
         Ok(Self {
             pool,

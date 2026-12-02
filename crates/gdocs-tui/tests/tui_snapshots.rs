@@ -59,6 +59,50 @@ fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
     }
 }
 
+#[test]
+fn outline_wheel_scrolls_only_the_outline_in_split_and_zoomed_layouts() {
+    for zoomed_pane in [None, Some(FocusPane::Outline)] {
+        let mut state = TuiState::new_demo("editorial-light", None);
+        state.docs = vec![state.docs[0].clone(); 12];
+        state.docs_scroll = 2;
+        let sections = &mut state.active_doc.as_mut().unwrap().sections;
+        *sections = vec![sections[0].clone(); 32];
+        sections[3].heading = "Scrolled heading".to_string();
+        state.zoomed_pane = zoomed_pane;
+        draw_to_buffer(&mut state, 120, 14);
+        let outline = state.metrics.outline_area;
+        assert!(outline.height > 1);
+
+        let scroll = |state: &mut TuiState, kind| {
+            handle_mouse_event(
+                state,
+                mouse(kind, outline.x, outline.y + 1),
+                None,
+                Instant::now(),
+            );
+        };
+        scroll(&mut state, MouseEventKind::ScrollDown);
+        assert_eq!(state.outline_scroll, 3);
+        assert_eq!(state.docs_scroll, 2);
+
+        let buf = draw_to_buffer(&mut state, 120, 14);
+        assert!(buffer_to_text(&buf).contains("Scrolled heading"));
+        let first_row = state
+            .hitmap
+            .find_rect(|t| *t == HitTarget::SectionRow(3))
+            .unwrap();
+        assert_eq!(first_row.y, outline.y + 1);
+
+        scroll(&mut state, MouseEventKind::ScrollUp);
+        assert_eq!(state.outline_scroll, 0);
+        assert_eq!(state.docs_scroll, 2);
+
+        state.outline_scroll = usize::MAX;
+        draw_to_buffer(&mut state, 120, 14);
+        assert_eq!(state.outline_scroll, 32 - usize::from(outline.height - 1));
+    }
+}
+
 // =============================================================================
 // 6 Deterministic `insta` Visual Snapshots (Pure LF via `.gitattributes`)
 // =============================================================================

@@ -7,9 +7,9 @@
 [![npm version](https://img.shields.io/npm/v/%40bitefoundry%2Fgdocs?style=flat-square&color=1A73E8)](https://www.npmjs.com/package/@bitefoundry/gdocs)
 [![platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-24292F?style=flat-square)](https://github.com/BiteFoundry/google/releases/latest)
 [![Rust & Ratatui](https://img.shields.io/badge/built%20with-Rust%20%2B%20Ratatui-DEA584?style=flat-square&logo=rust)](https://github.com/BiteFoundry/google/blob/master/Cargo.toml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-00875A?style=flat-square)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-00875A?style=flat-square)](https://github.com/BiteFoundry/google/blob/master/LICENSE)
 
-[BiteFoundry](https://bitefoundry.dev) · [Engineering Design](docs/design.md) · [MCP Reference](docs/MCP.md) · [Latest Release](https://github.com/BiteFoundry/google/releases/latest)
+[BiteFoundry](https://bitefoundry.dev) · [Engineering Design](https://github.com/BiteFoundry/google/blob/master/docs/design.md) · [MCP Reference](https://github.com/BiteFoundry/google/blob/master/docs/MCP.md) · [Latest Release](https://github.com/BiteFoundry/google/releases/latest)
 
 </div>
 
@@ -184,7 +184,7 @@ Add `gdocs` to Claude Desktop, Cursor, Windsurf, or any MCP-compatible host:
 }
 ```
 
-Pass `"args": ["mcp", "--read-only"]` to block all write tools with `isError: true`. See [docs/MCP.md](docs/MCP.md) for full parameter schemas and safety guarantees.
+Pass `"args": ["mcp", "--read-only"]` to block all write tools with `isError: true`. Successful tool calls return JSON in both `structuredContent` and the text content. See [MCP Reference](https://github.com/BiteFoundry/google/blob/master/docs/MCP.md) for full parameter schemas and safety guarantees.
 
 ### 10 Built-in MCP Tools
 
@@ -249,6 +249,7 @@ All keybindings are defined in a single `ActionRegistry` (`GDOCS_ACTIONS`) share
 | `0` | Reset dragged pane widths |
 | `?` / `q` / `Esc` | Help overlay / Quit or close modal / Cancel leader or unzoom |
 | **Click** | Select doc, outline heading, tab pill, or inline link |
+| **Mouse wheel** | Scroll the pane under the pointer, including the zoomed Outline |
 | **Drag Reader** | Select text & copy via Clipboard + OSC 52 |
 | **Drag Divider** | Resize panes (double-click divider to reset) |
 | `Alt+M` | Toggle mouse capture for native terminal selection |
@@ -256,9 +257,24 @@ All keybindings are defined in a single `ActionRegistry` (`GDOCS_ACTIONS`) share
 
 ---
 
+## Security & Privacy
+
+- OAuth tokens are stored in the OS keyring, with a local file fallback restricted to mode `0600` on Unix.
+- Cached document snapshots and search indexes are stored in the account's local `cache.db`. If SQLite reports corruption, gdocs keeps the old database as `cache.db.corrupt-<timestamp>` and opens a fresh cache.
+- The HTTP server defaults to a loopback address with Bearer token authentication. Enable `--read-only` to block writes from HTTP or MCP clients.
+
+## BiteFoundry Suite
+
+| Package | Workspace |
+| --- | --- |
+| [`@bitefoundry/gdocs`](https://www.npmjs.com/package/@bitefoundry/gdocs) | Google Docs and Drive |
+| [`@bitefoundry/linear`](https://www.npmjs.com/package/@bitefoundry/linear) | Linear issues and projects |
+| [`@bitefoundry/notion`](https://www.npmjs.com/package/@bitefoundry/notion) | Notion pages and databases |
+| [`@bitefoundry/atlassian`](https://www.npmjs.com/package/@bitefoundry/atlassian) | Jira and Confluence |
+
 ## Cargo Workspace Architecture & Roadmap
 
-This repository is structured as a unidirectional Cargo workspace sharing `google-core` across upcoming Google Workspace terminal tools (see [docs/design.md](docs/design.md) for architecture diagrams, tradeoffs, security model, and terminal compatibility details):
+This repository is structured as a unidirectional Cargo workspace sharing `google-core` across upcoming Google Workspace terminal tools (see [Engineering Design](https://github.com/BiteFoundry/google/blob/master/docs/design.md) for architecture diagrams, tradeoffs, security model, and terminal compatibility details):
 
 ```text
 google-core  <──  gdocs-core  <──  gdocs-tui  <──  gdocs-cli   (@bitefoundry/gdocs  — live)

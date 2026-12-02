@@ -17,13 +17,14 @@ use crate::ime::{is_actionable_key, normalize_ime_key, printable_text_char};
 use crate::state::{OverlayState, TuiState};
 
 pub(crate) use dispatch::{
-    execute_action, handle_button_click, open_doc_by_id, scroll_at_position, set_scroll,
+    adjust_scroll, execute_action, handle_button_click, open_doc_by_id, scroll_at_position,
+    set_scroll,
 };
 
 use dispatch::{
-    activate_focused, cycle_tab, move_focused, scroll_focused_edge, scroll_half_page,
-    scroll_preview, toggle_comments, toggle_mouse_capture, toggle_zoom, trigger_external_edit,
-    trigger_open_in_browser, trigger_refresh,
+    activate_focused, copy_selection, cycle_tab, move_focused, scroll_focused_edge,
+    scroll_half_page, scroll_preview, toggle_comments, toggle_mouse_capture, toggle_zoom,
+    trigger_external_edit, trigger_open_in_browser, trigger_refresh,
 };
 
 /// Outcome returned by keyboard/mouse handlers instructing the event loop on side effects.
@@ -57,21 +58,26 @@ pub fn handle_key_event(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcom
         return toggle_mouse_capture(state);
     }
 
-    // Cancel active drag selection on any key press.
-    state.drag_selection.clear();
+    // Cancel an in-progress drag on any key press; a committed selection persists for copy.
+    if !state.drag_selection.has_selection() {
+        state.drag_selection.clear();
+    }
 
     // Highest priority: destructive confirmation modal (`Shift+Y` only; `Ctrl+C`/`Esc`/`n` cancel).
     if state.pending_confirm.is_some() {
         return handle_confirm_key(state, raw_key);
     }
 
-    // Global `Ctrl+C` exits immediately (when no confirm modal is intercepting it).
+    // Global `Ctrl+C` copies a committed selection, otherwise exits immediately.
     if norm_for_global.modifiers.contains(KeyModifiers::CONTROL)
         && matches!(
             norm_for_global.code,
             KeyCode::Char('c') | KeyCode::Char('C')
         )
     {
+        if state.drag_selection.has_selection() {
+            return copy_selection(state);
+        }
         state.should_quit = true;
         return dirty();
     }
@@ -162,7 +168,10 @@ pub fn handle_key_event(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcom
             dirty()
         }
         KeyCode::Esc => {
-            if state.zoomed_pane.take().is_some() {
+            if state.drag_selection.has_selection() {
+                state.drag_selection.clear();
+                dirty()
+            } else if state.zoomed_pane.take().is_some() {
                 state.toast = Some("Pane unzoomed".to_string());
                 dirty()
             } else {
@@ -262,6 +271,7 @@ pub fn handle_key_event(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcom
             scroll_focused_edge(state, false);
             dirty()
         }
+        KeyCode::Char('y') if state.drag_selection.has_selection() => copy_selection(state),
         // `g` / `y` start a `which-key` leader chord (Korean `ㅎ` -> `g`, `ㅛ` -> `y`).
         KeyCode::Char(ch @ ('g' | 'y')) if GDOCS_ACTIONS.is_leader(ch, state.focus) => {
             state.leader = Some(LeaderState::new(ch, now));

@@ -20,7 +20,6 @@ use bitefoundry_tui_chrome::{
 use gdocs_core::{DocDetail, GdocsService};
 use google_core::resolve_config_dir;
 use ratatui::backend::CrosstermBackend;
-use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::Event;
 use ratatui::Terminal;
 
@@ -63,17 +62,10 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
 
     let mut pacer = FramePacer::default();
     let mut dirty = true;
-    let mut last_buffer: Option<Buffer> = None;
     let mut backlog = TermEventBacklog::new();
 
     while !state.should_quit {
-        render_frame_pass(
-            &mut terminal,
-            &mut state,
-            &mut pacer,
-            &mut dirty,
-            &mut last_buffer,
-        )?;
+        render_frame_pass(&mut terminal, &mut state, &mut pacer, &mut dirty)?;
 
         let mut term = TerminalContext {
             terminal: &mut terminal,
@@ -98,13 +90,7 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
             LoopWait::Break => break,
         }
 
-        handle_input_batch(
-            &mut state,
-            &mut backlog,
-            &guard,
-            last_buffer.as_ref(),
-            &mut dirty,
-        );
+        handle_input_batch(&mut state, &mut backlog, &guard, &mut dirty);
     }
 
     Ok(())
@@ -129,7 +115,6 @@ fn render_frame_pass(
     state: &mut TuiState,
     pacer: &mut FramePacer,
     dirty: &mut bool,
-    last_buffer: &mut Option<Buffer>,
 ) -> Result<()> {
     if state.expire_leader(Instant::now()) {
         *dirty = true;
@@ -137,9 +122,7 @@ fn render_frame_pass(
     if *dirty {
         let now = Instant::now();
         if pacer.next_render_delay(now).is_none() || has_pending_io(state) {
-            if draw_synchronized(terminal, |f| render(f, state))? {
-                *last_buffer = Some(terminal.current_buffer_mut().clone());
-            }
+            draw_synchronized(terminal, |f| render(f, state))?;
             pacer.mark_rendered(Instant::now());
             *dirty = false;
         }
@@ -189,12 +172,11 @@ fn handle_input_batch(
     state: &mut TuiState,
     backlog: &mut TermEventBacklog,
     guard: &TerminalGuard,
-    last_buffer: Option<&Buffer>,
     dirty: &mut bool,
 ) {
     let now = Instant::now();
     for ev in backlog.drain_batch(BATCH_EVENT_CAP, BATCH_TIME_CAP) {
-        handle_input_event(state, ev, guard, last_buffer, now, dirty);
+        handle_input_event(state, ev, guard, now, dirty);
         if state.should_quit {
             break;
         }
@@ -205,7 +187,6 @@ fn handle_input_event(
     state: &mut TuiState,
     ev: Event,
     guard: &TerminalGuard,
-    last_buffer: Option<&Buffer>,
     now: Instant,
     dirty: &mut bool,
 ) {
@@ -222,7 +203,7 @@ fn handle_input_event(
             apply_outcome(out, guard, dirty);
         }
         Event::Mouse(mouse) => {
-            let out = handle_mouse_event(state, mouse, last_buffer, now);
+            let out = handle_mouse_event(state, mouse, now);
             apply_outcome(out, guard, dirty);
         }
         _ => {}

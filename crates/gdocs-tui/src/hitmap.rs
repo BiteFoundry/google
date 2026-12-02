@@ -3,6 +3,8 @@
 use bitefoundry_tui_mouse::ScrollbarGeom;
 use ratatui::layout::Rect;
 
+use crate::actions_registry::GdocsActionId;
+
 /// Vertical pane divider identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DividerId {
@@ -49,6 +51,8 @@ pub enum HitTarget {
     CommentRow(usize),
     /// Clickable button or chrome hint.
     Button(ButtonId),
+    /// Clickable footer keycap hint dispatching a registry action.
+    Action(GdocsActionId),
     /// Draggable vertical pane divider (double-click resets width).
     PaneDivider(DividerId),
     /// Draggable/clickable hairline scrollbar track.

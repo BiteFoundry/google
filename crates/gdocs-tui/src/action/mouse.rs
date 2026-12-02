@@ -1,28 +1,22 @@
-//! Full `bitefoundry-tui-mouse` event dispatcher (clicks, drag copy + OSC 52, pane dividers
-//! with double-click reset, scrollbar thumb drag, coalesced hover, links, and Theme Picker).
+//! Full `bitefoundry-tui-mouse` event dispatcher (clicks, persistent scroll-aware drag selection,
+//! pane dividers with double-click reset, scrollbar thumb drag, coalesced hover, links, and Theme
+//! Picker).
 
 use std::time::Instant;
 
-use bitefoundry_tui_mouse::{encode_osc52_auto, extract_selection_text};
-use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 
 use crate::action::{
-    cancel_pending_edit, confirm_pending_edit, dirty, execute_action, handle_button_click,
-    open_doc_by_id, scroll_at_position, set_scroll, ActionOutcome,
+    adjust_scroll, cancel_pending_edit, confirm_pending_edit, dirty, execute_action,
+    handle_button_click, open_doc_by_id, scroll_at_position, set_scroll, ActionOutcome,
 };
 use crate::actions_registry::GDOCS_ACTIONS;
-use crate::hitmap::{DividerId, HitTarget};
+use crate::hitmap::{DividerId, HitTarget, ScrollId};
 use crate::state::{FocusPane, OverlayState, TuiState};
 
 /// Processes a terminal mouse event with full `bitefoundry-tui-mouse` integration.
-pub fn handle_mouse_event(
-    state: &mut TuiState,
-    mouse: MouseEvent,
-    last_buffer: Option<&Buffer>,
-    now: Instant,
-) -> ActionOutcome {
+pub fn handle_mouse_event(state: &mut TuiState, mouse: MouseEvent, now: Instant) -> ActionOutcome {
     let col = mouse.column;
     let row = mouse.row;
     let pos = Position::new(col, row);
@@ -37,35 +31,25 @@ pub fn handle_mouse_event(
         return handle_active_scrollbar_drag(state, mouse.kind, row);
     }
 
-    // 3. Active or pending reader text drag selection.
+    // 3. Active or pending reader text drag selection (edge auto-scroll; release keeps the
+    //    highlight as `Selected` for explicit `Ctrl+C` / `y` copy, never auto-copies).
     if state.drag_selection.is_active() || state.drag_selection.is_pending() {
         match mouse.kind {
             MouseEventKind::Drag(MouseButton::Left) => {
-                let activated = state.drag_selection.on_drag(pos);
+                state.drag_selection.on_drag_at(pos, state.reader_scroll);
+                let delta = state.drag_selection.edge_scroll_delta(row);
+                if delta != 0 {
+                    adjust_scroll(state, ScrollId::Reader, delta);
+                    state.drag_selection.on_drag_at(pos, state.reader_scroll);
+                }
                 return ActionOutcome {
-                    dirty: activated || state.drag_selection.is_active(),
+                    dirty: state.drag_selection.is_active(),
                     ..ActionOutcome::default()
                 };
             }
             MouseEventKind::Up(MouseButton::Left) => {
-                if let Some((pane, anchor, cursor)) = state.drag_selection.on_up(pos) {
-                    if let Some(buf) = last_buffer {
-                        let text = extract_selection_text(buf, pane, anchor, cursor);
-                        if !text.is_empty() {
-                            let osc52 = encode_osc52_auto(&text);
-                            state.pending_osc52 = Some(osc52);
-                            let chars = text.chars().count();
-                            state.toast = Some(format!("Copied {chars} chars"));
-                            return ActionOutcome {
-                                dirty: true,
-                                toggle_mouse_capture: None,
-                                copied_text: Some(text),
-                            };
-                        }
-                    }
-                    return dirty();
-                }
-                return ActionOutcome::default();
+                state.drag_selection.on_up_at(pos, state.reader_scroll);
+                return dirty();
             }
             _ => {}
         }
@@ -121,6 +105,7 @@ pub fn handle_mouse_event(
 
             // Check inline clickable hyperlinks first (inside reader).
             if let Some(url) = state.link_hits.hit(col, row).map(ToOwned::to_owned) {
+                state.drag_selection.clear();
                 state.pending_open_url = Some(url.clone());
                 state.toast = Some(format!("Opening {url}"));
                 return dirty();
@@ -154,6 +139,7 @@ pub fn handle_mouse_event(
                     dirty()
                 }
                 HitTarget::Button(btn) => handle_button_click(state, btn),
+                HitTarget::Action(id) => execute_action(state, id),
                 HitTarget::TabPill(tab_idx) => {
                     state.select_tab(tab_idx);
                     dirty()
@@ -175,7 +161,9 @@ pub fn handle_mouse_event(
                 }
                 HitTarget::ReaderBody(rect) => {
                     state.focus = FocusPane::Reader;
-                    state.drag_selection.on_down(rect, pos);
+                    state
+                        .drag_selection
+                        .on_down_at(rect, pos, state.reader_scroll);
                     dirty()
                 }
                 HitTarget::OverlayBackdrop

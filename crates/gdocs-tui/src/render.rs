@@ -1,16 +1,18 @@
 //! Top-level RTT-style borderless editorial layout composer (`render`).
 
-use bitefoundry_tui_mouse::{divider_hit_rect, render_selection_highlight};
+use bitefoundry_tui_mouse::divider_hit_rect;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
 use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
-use crate::actions_registry::{leader_title, responsive_hint_tiers, GDOCS_ACTIONS};
+use crate::actions_registry::{
+    hint_action, leader_title, responsive_hint_tiers, GdocsActionId, GDOCS_ACTIONS,
+};
 use crate::chrome::{
     draw_rounded_frame, middle_truncate, paint_vertical_divider, render_confirm_modal_with_layout,
-    render_responsive_keycap_hints_with_ascii, render_which_key_for_leader, truncate_width_ascii,
+    render_responsive_keycap_hints_clickable, render_which_key_for_leader, truncate_width_ascii,
     ConfirmModalLayout, FrameHeader, FrameHint,
 };
 use crate::doc_view::render_doc_view;
@@ -230,9 +232,21 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
         state.confirm_layout = ConfirmModalLayout::default();
     }
 
-    // Final pass: drag text selection highlight overlay.
-    if let Some((pane, anchor, cursor)) = state.drag_selection.active_range() {
-        render_selection_highlight(frame.buffer_mut(), pane, anchor, cursor, Style::default());
+    // Final pass: capture reader lines (offscreen copy) and highlight the active/committed
+    // selection projected to the reader scroll; a stale pane (resize, zoom, modal) clears it.
+    let reader_body = state
+        .hitmap
+        .find_rect(|t| matches!(t, HitTarget::ReaderBody(_)));
+    match state.drag_selection.pane() {
+        Some(pane) if Some(pane) == reader_body => {
+            let sel_scroll = state.reader_scroll;
+            let buf = frame.buffer_mut();
+            state
+                .drag_selection
+                .record_and_highlight(buf, sel_scroll, Style::default());
+        }
+        Some(_) => state.drag_selection.clear(),
+        None => {}
     }
 }
 
@@ -421,14 +435,21 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         "[Alt+M] Mouse:OFF"
     };
     let owned_tiers: Vec<Vec<(String, &'static str)>>;
-    let tier_slices: Vec<Vec<(&str, &str)>>;
-    let tier_refs: Vec<&[(&str, &str)]>;
-    let onboarding_sets: &[&[(&str, &str)]] = &[
-        &[("d", "Demo"), ("Ctrl+T", "Theme"), ("q", "Quit")],
-        &[("d", "Demo"), ("q", "Quit")],
-        &[("q", "Quit")],
+    let tier_slices: Vec<Vec<(&str, &str, Option<HitTarget>)>>;
+    let tier_refs: Vec<&[(&str, &str, Option<HitTarget>)]>;
+    let demo = Some(HitTarget::Button(ButtonId::LaunchDemo));
+    let theme = Some(HitTarget::Button(ButtonId::OpenThemePicker));
+    let quit = Some(HitTarget::Action(GdocsActionId::Quit));
+    let onboarding_sets: &[&[(&str, &str, Option<HitTarget>)]] = &[
+        &[
+            ("d", "Demo", demo),
+            ("Ctrl+T", "Theme", theme),
+            ("q", "Quit", quit),
+        ],
+        &[("d", "Demo", demo), ("q", "Quit", quit)],
+        &[("q", "Quit", quit)],
     ];
-    let hint_sets: &[&[(&str, &str)]] = if state.onboarding {
+    let hint_sets: &[&[(&str, &str, Option<HitTarget>)]] = if state.onboarding {
         onboarding_sets
     } else {
         owned_tiers = responsive_hint_tiers(state.focus);
@@ -436,7 +457,7 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
             .iter()
             .map(|tier| {
                 tier.iter()
-                    .map(|(k, lbl)| (k.as_str(), *lbl))
+                    .map(|(k, lbl)| (k.as_str(), *lbl, hint_action(lbl).map(HitTarget::Action)))
                     .collect::<Vec<_>>()
             })
             .collect();
@@ -447,7 +468,7 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     let mouse_w = u16::try_from(UnicodeWidthStr::width(mouse_label)).unwrap_or(0);
     let hints_budget = area.width.saturating_sub(18).saturating_sub(mouse_w + 3);
     let right_edge = area.right().saturating_sub(1);
-    let hints_left = render_responsive_keycap_hints_with_ascii(
+    let hints_left = render_responsive_keycap_hints_clickable(
         buf,
         right_edge,
         y,
@@ -457,6 +478,8 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         p.muted(),
         p.rule(),
         ascii,
+        &mut state.hitmap,
+        |target| target,
     );
     let mut right_x = if hints_left < right_edge {
         hints_left.saturating_sub(2)

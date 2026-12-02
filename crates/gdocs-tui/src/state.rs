@@ -454,6 +454,7 @@ impl TuiState {
         self.active_section_idx = 0;
         self.reader_scroll = 0;
         self.comments_scroll = 0;
+        self.drag_selection.clear();
         if self.demo_mode {
             self.load_active_demo_doc(None);
         } else if let Some(doc) = self.docs.get(idx) {
@@ -475,6 +476,7 @@ impl TuiState {
         self.active_tab_idx = tab_idx;
         self.active_section_idx = 0;
         self.reader_scroll = 0;
+        self.drag_selection.clear();
         if self.demo_mode {
             let arg = (!tab_id.is_empty()).then_some(tab_id.as_str());
             self.load_active_demo_doc(arg);
@@ -543,12 +545,14 @@ impl TuiState {
         };
         let picker = ThemePickerState::new(self.theme_catalog.clone(), current);
         self.theme_picker_hover = None;
+        self.drag_selection.clear();
         self.overlay = OverlayState::ThemePicker(picker);
     }
 
     /// Opens the local Search modal (populated immediately in demo mode).
     pub fn open_search(&mut self) {
         let hits = self.run_local_search("");
+        self.drag_selection.clear();
         self.overlay = OverlayState::Search {
             query: String::new(),
             hits,
@@ -558,6 +562,7 @@ impl TuiState {
 
     /// Opens the `Ctrl+K` Command Palette modal.
     pub fn open_command_palette(&mut self) {
+        self.drag_selection.clear();
         self.overlay = OverlayState::CommandPalette {
             query: String::new(),
             selected: 0,
@@ -586,6 +591,7 @@ impl TuiState {
 
     /// Opens the `?` Help modal.
     pub fn open_help(&mut self) {
+        self.drag_selection.clear();
         self.overlay = OverlayState::Help { scroll: 0 };
     }
 

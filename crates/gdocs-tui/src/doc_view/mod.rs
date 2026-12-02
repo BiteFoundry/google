@@ -39,7 +39,6 @@ pub fn render_doc_view(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     }
 
     state.metrics.reader_area = area;
-    state.hitmap.push(area, HitTarget::ReaderBody(area));
 
     // Inset hairline scrollbar 1 col left of any adjacent divider/frame border (`area.right() - 2`),
     // with 1 col breathing space between content and scrollbar so `││` NEVER occurs!
@@ -52,6 +51,7 @@ pub fn render_doc_view(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     }
 
     let Some(doc) = state.active_doc.as_ref() else {
+        state.hitmap.push(area, HitTarget::ReaderBody(area));
         let msg = "Select a document from the left list to start reading.";
         buf.set_stringn(
             content_x,
@@ -92,6 +92,10 @@ pub fn render_doc_view(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         state.metrics.section_line_map.clear();
         return;
     }
+
+    // Selection pane = scrollable body only, so logical rows stay stable while scrolling.
+    let body = Rect::new(area.x, body_y, area.width, body_h);
+    state.hitmap.push(body, HitTarget::ReaderBody(body));
 
     let compiled = compile_doc_lines(doc, usize::from(content_w), &state.palette, state.icons);
     let total_lines = compiled.lines.len();

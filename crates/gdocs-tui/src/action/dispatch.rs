@@ -386,6 +386,16 @@ pub(crate) fn open_doc_by_id(state: &mut TuiState, doc_id: &str) {
     }
 }
 
+/// Copies the committed reader drag selection (clipboard + OSC 52 + toast), keeping it highlighted.
+pub(crate) fn copy_selection(state: &mut TuiState) -> ActionOutcome {
+    let Some(text) = state.drag_selection.selected_text() else {
+        state.toast = Some("Selection is empty".to_string());
+        return dirty();
+    };
+    let chars = text.chars().count();
+    copy_text_outcome(state, text, format!("Copied {chars} chars"))
+}
+
 fn copy_text_outcome(state: &mut TuiState, text: String, toast: String) -> ActionOutcome {
     state.pending_osc52 = Some(encode_osc52_auto(&text));
     state.toast = Some(toast);

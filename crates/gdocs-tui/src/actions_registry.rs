@@ -372,6 +372,16 @@ pub const fn leader_title(leader: char) -> &'static str {
     }
 }
 
+/// Resolves the registry action behind a bottom-bar hint label (clickable footer hints).
+#[must_use]
+pub fn hint_action(label: &str) -> Option<GdocsActionId> {
+    GDOCS_ACTIONS
+        .all()
+        .iter()
+        .find(|a| a.hint_label == Some(label))
+        .map(|a| a.id)
+}
+
 /// Derives widest-first responsive bottom hint tiers strictly from [`GDOCS_ACTIONS`].
 #[must_use]
 pub fn responsive_hint_tiers(scope: FocusPane) -> Vec<Vec<(String, &'static str)>> {

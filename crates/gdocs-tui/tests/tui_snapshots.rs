@@ -74,12 +74,7 @@ fn outline_wheel_scrolls_only_the_outline_in_split_and_zoomed_layouts() {
         assert!(outline.height > 1);
 
         let scroll = |state: &mut TuiState, kind| {
-            handle_mouse_event(
-                state,
-                mouse(kind, outline.x, outline.y + 1),
-                None,
-                Instant::now(),
-            );
+            handle_mouse_event(state, mouse(kind, outline.x, outline.y + 1), Instant::now());
         };
         scroll(&mut state, MouseEventKind::ScrollDown);
         assert_eq!(state.outline_scroll, 3);
@@ -208,7 +203,6 @@ fn theme_picker_mouse_hover_click_cancel_and_confirm() {
     let mv = handle_mouse_event(
         &mut state,
         mouse(MouseEventKind::Moved, row0_rect.x + 2, row0_rect.y),
-        None,
         t0,
     );
     assert!(mv.dirty);
@@ -223,7 +217,6 @@ fn theme_picker_mouse_hover_click_cancel_and_confirm() {
             row1_rect.x + 2,
             row1_rect.y,
         ),
-        None,
         t0 + Duration::from_millis(50),
     );
     assert!(matches!(state.overlay, OverlayState::ThemePicker(_)));
@@ -233,7 +226,6 @@ fn theme_picker_mouse_hover_click_cancel_and_confirm() {
     handle_mouse_event(
         &mut state,
         mouse(MouseEventKind::Down(MouseButton::Left), 0, 0),
-        None,
         t0 + Duration::from_millis(600),
     );
     assert!(!state.overlay.is_open());
@@ -250,7 +242,6 @@ fn theme_picker_mouse_hover_click_cancel_and_confirm() {
             filter.x + 1,
             filter.y,
         ),
-        None,
         t0 + Duration::from_secs(2),
     );
     if let OverlayState::ThemePicker(ref picker) = state.overlay {
@@ -267,7 +258,6 @@ fn theme_picker_mouse_hover_click_cancel_and_confirm() {
             row2_rect.x + 2,
             row2_rect.y,
         ),
-        None,
         t0 + Duration::from_secs(3),
     );
     // Second click on same row confirms & closes!
@@ -278,7 +268,6 @@ fn theme_picker_mouse_hover_click_cancel_and_confirm() {
             row2_rect.x + 2,
             row2_rect.y,
         ),
-        None,
         t0 + Duration::from_secs(3) + Duration::from_millis(120),
     );
     assert!(!state.overlay.is_open());
@@ -286,7 +275,7 @@ fn theme_picker_mouse_hover_click_cancel_and_confirm() {
 }
 
 #[test]
-fn drag_selection_extracts_korean_text_and_emits_osc52() {
+fn drag_selection_persists_and_ctrl_c_copies_korean_text_with_osc52() {
     let mut state = TuiState::new_demo("editorial-light", None);
     let buf = draw_to_buffer(&mut state, 120, 36);
     let reader = state.metrics.reader_area;
@@ -314,7 +303,6 @@ fn drag_selection_extracts_korean_text_and_emits_osc52() {
     handle_mouse_event(
         &mut state,
         mouse(MouseEventKind::Down(MouseButton::Left), reader.x + 2, y),
-        Some(&buf),
         t0,
     );
     handle_mouse_event(
@@ -324,17 +312,23 @@ fn drag_selection_extracts_korean_text_and_emits_osc52() {
             reader.right() - 2,
             y,
         ),
-        Some(&buf),
         t0 + Duration::from_millis(30),
     );
     assert!(state.drag_selection.is_active());
+    let _ = draw_to_buffer(&mut state, 120, 36);
 
-    let out = handle_mouse_event(
+    // Mouse-up commits a persistent selection without auto-copying.
+    let up = handle_mouse_event(
         &mut state,
         mouse(MouseEventKind::Up(MouseButton::Left), reader.right() - 2, y),
-        Some(&buf),
         t0 + Duration::from_millis(60),
     );
+    assert_eq!(up.copied_text, None);
+    assert!(state.drag_selection.has_selection());
+    assert!(state.pending_osc52.is_none());
+
+    let out = handle_key_event(&mut state, key(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(!state.should_quit);
     let copied = out.copied_text.expect("expected copied Korean text");
     assert!(copied.contains("한글"), "copied={copied:?}");
     let osc52 = state.pending_osc52.as_deref().expect("expected OSC 52");
@@ -359,14 +353,12 @@ fn pane_divider_drag_clamps_and_double_click_resets() {
     handle_mouse_event(
         &mut state,
         mouse(MouseEventKind::Down(MouseButton::Left), div_x, div_y),
-        None,
         t0,
     );
     assert!(state.divider_drag.is_dragging());
     handle_mouse_event(
         &mut state,
         mouse(MouseEventKind::Drag(MouseButton::Left), div_x + 10, div_y),
-        None,
         t0 + Duration::from_millis(40),
     );
     let widened = state.left_width_override.expect("width override set");
@@ -376,7 +368,6 @@ fn pane_divider_drag_clamps_and_double_click_resets() {
     handle_mouse_event(
         &mut state,
         mouse(MouseEventKind::Drag(MouseButton::Left), 0, div_y),
-        None,
         t0 + Duration::from_millis(80),
     );
     assert_eq!(state.left_width_override, Some(18));
@@ -384,7 +375,6 @@ fn pane_divider_drag_clamps_and_double_click_resets() {
     handle_mouse_event(
         &mut state,
         mouse(MouseEventKind::Up(MouseButton::Left), 0, div_y),
-        None,
         t0 + Duration::from_millis(120),
     );
     assert!(!state.divider_drag.is_dragging());
@@ -403,7 +393,6 @@ fn pane_divider_drag_clamps_and_double_click_resets() {
             new_div.x + 1,
             new_div.y + 2,
         ),
-        None,
         t1,
     );
     handle_mouse_event(
@@ -413,7 +402,6 @@ fn pane_divider_drag_clamps_and_double_click_resets() {
             new_div.x + 1,
             new_div.y + 2,
         ),
-        None,
         t1 + Duration::from_millis(20),
     );
     handle_mouse_event(
@@ -423,7 +411,6 @@ fn pane_divider_drag_clamps_and_double_click_resets() {
             new_div.x + 1,
             new_div.y + 2,
         ),
-        None,
         t1 + Duration::from_millis(100),
     );
     assert_eq!(state.left_width_override, None);
@@ -449,7 +436,6 @@ fn scrollbar_drag_and_link_hover_preview_and_alt_m_toggle() {
             sb_rect.x,
             sb_rect.y,
         ),
-        None,
         t0,
     );
     assert!(state.scrollbar_drag.is_dragging());
@@ -460,7 +446,6 @@ fn scrollbar_drag_and_link_hover_preview_and_alt_m_toggle() {
             sb_rect.x,
             sb_rect.bottom() - 1,
         ),
-        None,
         t0 + Duration::from_millis(40),
     );
     assert!(state.reader_scroll > 0);
@@ -471,7 +456,6 @@ fn scrollbar_drag_and_link_hover_preview_and_alt_m_toggle() {
             sb_rect.x,
             sb_rect.bottom() - 1,
         ),
-        None,
         t0 + Duration::from_millis(80),
     );
     assert!(!state.scrollbar_drag.is_dragging());
@@ -488,7 +472,6 @@ fn scrollbar_drag_and_link_hover_preview_and_alt_m_toggle() {
     handle_mouse_event(
         &mut state,
         mouse(MouseEventKind::Moved, link_rect.x + 1, link_rect.y),
-        None,
         t0 + Duration::from_secs(1),
     );
     assert_eq!(
@@ -510,7 +493,6 @@ fn scrollbar_drag_and_link_hover_preview_and_alt_m_toggle() {
             link_rect.x + 1,
             link_rect.y,
         ),
-        None,
         t0 + Duration::from_secs(2),
     );
     assert_eq!(state.pending_open_url.as_deref(), Some(link_url.as_str()));
@@ -557,7 +539,6 @@ fn reader_header_tabs_refresh_open_and_zero_double_bar_collisions() {
             tab1_rect.x + 1,
             tab1_rect.y,
         ),
-        None,
         t0,
     );
     assert_eq!(state.active_tab_idx, 1);

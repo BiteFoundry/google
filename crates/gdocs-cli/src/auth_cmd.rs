@@ -424,8 +424,11 @@ pub async fn run_doctor(ctx: &GlobalContext, args: DoctorArgs) -> Result<()> {
     let store = KeyringTokenStore::new(&config_dir);
     let has_token = store.load(account).ok().flatten().is_some();
 
-    let db_status = db_path.exists().then(|| {
-        GoogleStorage::open(&db_path).and_then(|s| Ok((s.schema_version()?, s.journal_mode()?)))
+    let db_status = db_path.exists().then(|| -> Result<(i64, String)> {
+        let pool = bitefoundry_sqlite::SqlitePool::open_readonly(&db_path)?;
+        let conn = pool.read_conn()?;
+        let mode = conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+        Ok((bitefoundry_sqlite::user_version(&conn)?, mode))
     });
     let db_error = db_status.as_ref().and_then(|status| status.as_ref().err());
     let db_status = db_status.as_ref().and_then(|status| status.as_ref().ok());
@@ -472,7 +475,7 @@ pub async fn run_doctor(ctx: &GlobalContext, args: DoctorArgs) -> Result<()> {
         "cache_db_exists": db_path.exists(),
         "db_on_network_fs": db_on_network_fs,
         "cache_journal_mode_hint": db_journal_hint,
-        "cache_db_error": db_error.map(ToString::to_string),
+        "cache_db_error": db_error.map(|err| format!("{err:#}")),
         "cache_schema_version": db_status.map(|(v, _)| *v),
         "cache_journal_mode": db_status.map(|(_, m)| m.as_str()),
         "demo_mode": ctx.demo,
@@ -516,7 +519,7 @@ pub async fn run_doctor(ctx: &GlobalContext, args: DoctorArgs) -> Result<()> {
         println!("  SQLite: schema v{ver}, journal_mode={mode}");
     }
     if let Some(err) = db_error {
-        println!("  Cache DB error: {err}");
+        println!("  Cache DB error: {err:#}");
     }
     if let Some(probe) = probe_result {
         if probe["ok"].as_bool() == Some(true) {

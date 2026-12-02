@@ -127,6 +127,34 @@ fn doctor_displays_cache_open_errors_in_json_and_text() {
 }
 
 #[test]
+fn doctor_reports_corrupt_cache_without_quarantining_it() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let account = format!("doctor-corrupt-{}", std::process::id());
+    let path = google_core::account_cache_db_path(tmp.path(), &account).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, [0u8; 4096]).unwrap();
+
+    let out = gdocs_bin()
+        .env("BITEFOUNDRY_GOOGLE_CONFIG_DIR", tmp.path())
+        .args(["--account", &account, "doctor", "--json"])
+        .output()
+        .expect("spawn gdocs doctor");
+    assert!(out.status.success());
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let error = report["cache_db_error"].as_str().expect("cache_db_error");
+    assert!(error.contains("not a database"), "{error}");
+    assert_eq!(std::fs::read(&path).unwrap(), [0u8; 4096]);
+    let siblings: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        !siblings.iter().any(|name| name.contains(".corrupt-")),
+        "{siblings:?}"
+    );
+}
+
+#[test]
 fn tui_startup_propagates_a_configured_accounts_cache_open_error() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let mut config = google_core::GoogleConfig::default();

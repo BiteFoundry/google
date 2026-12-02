@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/google-core", "crates/gdocs-core", "crates/gdocs-tui", "crates/gdocs-cli"]
 
 [workspace.package]
-version = "0.2.5"
+version = "0.2.6"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/BiteFoundry/google"

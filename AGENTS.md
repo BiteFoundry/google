@@ -33,6 +33,6 @@ cargo test --doc
 - **Safety & lints**: every library/binary root must enforce `#![cfg_attr(not(test), deny(clippy::unwrap_used))]`, and `google-core` / `gdocs-core` must enforce `#![forbid(unsafe_code)]`.
 - **File size**: keep every source file under 700 LOC; split into submodules before crossing that limit.
 - **Dependencies**: keep per-crate `Cargo.toml` lean; unused crates fail `cargo machete`, and advisories/licenses/sources are enforced by `cargo deny` (`deny.toml`). Use `time` instead of `chrono`.
-- **Workflows**: pin all GitHub Actions to full 40-character commit SHAs with version comments and minimal `permissions`. Verified by `.github/workflows/workflow-security.yml`.
+- **Workflows**: pin all GitHub Actions to full 40-character commit SHAs with version comments and minimal `permissions`. Verified by `.github/workflows/audit.yml`.
 - **Commits**: use Conventional Commits (`feat:`, `fix:`, `perf:`, `refactor:`, `test:`, `docs:`, `ci:`, `chore:`) so `git-cliff` (`cliff.toml`) generates accurate changelogs.
 - **Scope**: keep changes focused; avoid bundling unrelated refactors with bug fixes.

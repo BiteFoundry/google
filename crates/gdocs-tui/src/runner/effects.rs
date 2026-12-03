@@ -29,7 +29,7 @@ pub(super) async fn dispatch_side_effects(
     term: &mut TerminalContext<'_>,
     dirty: &mut bool,
 ) -> bool {
-    flush_immediate_effects(state, config_dir);
+    flush_immediate_effects(state, config_dir, dirty);
 
     if state.pending_external_edit {
         state.pending_external_edit = false;
@@ -63,20 +63,29 @@ pub(super) async fn dispatch_side_effects(
     false
 }
 
-fn flush_immediate_effects(state: &mut TuiState, config_dir: Option<&Path>) {
+fn flush_immediate_effects(state: &mut TuiState, config_dir: Option<&Path>, dirty: &mut bool) {
     if let Some(osc52) = state.pending_osc52.take() {
         let mut stdout = io::stdout();
         let _ = stdout.write_all(osc52.as_bytes());
         let _ = stdout.flush();
     }
     if let Some(url) = state.pending_open_url.take() {
-        let _ = open::that(&url);
+        if !bitefoundry_runtime::is_openable_url(&url) {
+            state.toast = Some("Cannot open link: expected an HTTP, HTTPS, or mailto URL".into());
+            *dirty = true;
+        } else if let Err(err) = open::that(url.trim()) {
+            state.toast = Some(format!("Cannot open link: {err}"));
+            *dirty = true;
+        }
     }
     if let Some(theme_id) = state.pending_theme_save.take() {
         if let Some(dir) = config_dir {
-            if let Ok(mut cfg) = GoogleConfig::load(dir) {
+            if let Err(err) = GoogleConfig::load(dir).and_then(|mut cfg| {
                 cfg.theme = theme_id;
-                let _ = cfg.save(dir);
+                cfg.save(dir)
+            }) {
+                state.toast = Some(format!("Could not save theme: {err}"));
+                *dirty = true;
             }
         }
     }
@@ -161,12 +170,18 @@ async fn handle_workspace_refresh(state: &mut TuiState, service: Option<&GdocsSe
                     full: true,
                     ..ParseOptions::default()
                 };
-                let detail = svc.get_doc(&target.doc_id, &opts).await.ok();
+                let detail = match svc.get_doc(&target.doc_id, &opts).await {
+                    Ok(detail) => detail,
+                    Err(err) => {
+                        state.toast = Some(format!("Refresh failed: {err}"));
+                        return;
+                    }
+                };
                 let cmts = svc
                     .list_comments(&target.doc_id, false)
                     .await
                     .unwrap_or_default();
-                (detail, cmts)
+                (Some(detail), cmts)
             } else {
                 (None, Vec::new())
             };
@@ -237,5 +252,43 @@ async fn handle_search_query(
             *selected = 0;
             *dirty = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejected_link_triggers_error_repaint() {
+        let mut state = TuiState::new_demo("editorial-light", None);
+        state.pending_open_url = Some("unsupported:link".into());
+        let mut dirty = false;
+        flush_immediate_effects(&mut state, None, &mut dirty);
+        assert!(dirty);
+        assert!(state.toast.unwrap().contains("Cannot open link"));
+    }
+
+    #[test]
+    fn theme_save_failure_triggers_error_repaint() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut state = TuiState::new_demo("editorial-light", None);
+        state.pending_theme_save = Some("editorial-dark".into());
+        let mut dirty = false;
+        flush_immediate_effects(&mut state, Some(file.path()), &mut dirty);
+        assert!(dirty);
+        assert!(state.toast.unwrap().contains("Could not save theme"));
+    }
+
+    #[tokio::test]
+    async fn refresh_keeps_active_doc_when_its_tab_disappears() {
+        let mut state = TuiState::new_demo("editorial-light", None);
+        state.demo_mode = false;
+        state.active_doc.as_mut().unwrap().tab_id = "removed-tab".into();
+        let previous = state.active_doc.clone();
+        let service = GdocsService::new_demo(false).unwrap();
+        handle_workspace_refresh(&mut state, Some(&service)).await;
+        assert_eq!(state.active_doc, previous);
+        assert!(state.toast.unwrap().contains("Refresh failed"));
     }
 }

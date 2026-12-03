@@ -25,7 +25,6 @@ use crate::state::{FocusPane, TuiState};
 
 const MIN_VIEWPORT_W: u16 = 40;
 const MIN_VIEWPORT_H: u16 = 10;
-const WIDE_BREAKPOINT: u16 = 76;
 const COMMENTS_WIDE_BREAKPOINT: u16 = 88;
 
 /// Renders the entire `gdocs` TUI frame into `frame`, updating `state.hitmap`,
@@ -264,7 +263,7 @@ fn render_workspace_panes(buf: &mut Buffer, inner: Rect, state: &mut TuiState) {
         return;
     }
 
-    let narrow = inner.width < WIDE_BREAKPOINT;
+    let narrow = inner.width < COMMENTS_WIDE_BREAKPOINT;
     state.metrics.narrow_mode = narrow;
 
     // Single-key pane zoom (`z` / `Esc`): allocate the entire inner frame to the zoomed pane.
@@ -308,7 +307,7 @@ fn render_workspace_panes(buf: &mut Buffer, inner: Rect, state: &mut TuiState) {
     }
 
     // Wide borderless multi-pane layout separated by crisp 1-cell vertical hairlines `│`.
-    let show_right = state.show_comments && inner.width >= COMMENTS_WIDE_BREAKPOINT;
+    let show_right = state.show_comments;
 
     let default_left = ((u32::from(inner.width) * 26) / 100).clamp(22, 36) as u16;
     let max_left = inner

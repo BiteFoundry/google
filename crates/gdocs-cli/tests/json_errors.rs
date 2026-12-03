@@ -11,6 +11,41 @@ fn gdocs_bin() -> Command {
 }
 
 #[test]
+fn readonly_profile_and_public_fallback_advertise_only_read_tools() {
+    for readonly_profile in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        if readonly_profile {
+            let mut config = google_core::GoogleConfig::default();
+            config.accounts.insert(
+                config.active_account.clone(),
+                google_core::AccountProfile {
+                    readonly: true,
+                    ..Default::default()
+                },
+            );
+            config.save(dir.path()).unwrap();
+        }
+        let mut child = gdocs_bin()
+            .env("BITEFOUNDRY_GOOGLE_CONFIG_DIR", dir.path())
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let request = serde_json::json!({"jsonrpc":"2.0", "id":1, "method":"tools/list"});
+        writeln!(child.stdin.take().unwrap(), "{request}").unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let tools = response["result"]["tools"].as_array().unwrap();
+        assert!(tools.iter().any(|tool| tool["name"] == "get_doc"));
+        assert!(tools
+            .iter()
+            .all(|tool| tool["annotations"]["readOnlyHint"] == true));
+    }
+}
+
+#[test]
 fn demo_mcp_get_doc_preserves_json_when_output_is_truncated() {
     let mut child = gdocs_bin()
         .args(["--demo", "mcp", "--max-output-chars", "400"])

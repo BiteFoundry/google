@@ -78,6 +78,9 @@ gdocs login --oauth-file auto --readonly
 # or enforce read-only at runtime across CLI, HTTP API, and MCP:
 gdocs --read-only list -j
 
+# Request full Drive access to comment on documents created outside gdocs
+gdocs login --full-drive --oauth-file auto
+
 # 3. gcloud Application Default Credentials (reuses existing gcloud ADC session)
 gdocs login --adc [--adc-path /path/to/application_default_credentials.json]
 

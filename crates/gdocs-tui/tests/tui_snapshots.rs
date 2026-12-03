@@ -127,6 +127,28 @@ fn snapshot_03_narrow_demo_responsive_72x24() {
 }
 
 #[test]
+fn comments_focus_is_visible_at_80x24() {
+    let mut state = TuiState::new_demo("editorial-light", None);
+    draw_to_buffer(&mut state, 80, 24);
+    for (keycode, focus) in [
+        (KeyCode::Char('c'), FocusPane::Comments),
+        (KeyCode::Tab, FocusPane::Reader),
+        (KeyCode::Tab, FocusPane::Comments),
+        (KeyCode::Char('c'), FocusPane::Reader),
+        (KeyCode::Char('g'), FocusPane::Reader),
+        (KeyCode::Char('c'), FocusPane::Comments),
+    ] {
+        handle_key_event(&mut state, key(keycode, KeyModifiers::NONE));
+        draw_to_buffer(&mut state, 80, 24);
+        assert_eq!(state.focus, focus);
+        assert_eq!(
+            state.metrics.comments_area.height > 0,
+            focus == FocusPane::Comments
+        );
+    }
+}
+
+#[test]
 fn snapshot_04_comments_open_and_outline_jump() {
     let mut state = TuiState::new_demo("editorial-light", None);
     // Toggle comments open via `c` at 120x24 so content overflows and Outline jump scrolls cleanly

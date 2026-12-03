@@ -370,7 +370,7 @@ impl GoogleHttpClient {
         Ok(())
     }
 
-    /// Sends an authenticated JSON request with automatic 401 refresh and 429/5xx retry.
+    /// Sends an authenticated JSON request with automatic 401 refresh and GET/HEAD retries on 429/5xx.
     pub async fn send_json<B: Serialize + Sync, T: DeserializeOwned>(
         &self,
         method: Method,
@@ -448,7 +448,10 @@ impl GoogleHttpClient {
             let text = resp.text().await.unwrap_or_default();
 
             let is_transient = matches!(status.as_u16(), 429 | 500 | 502 | 503 | 504);
-            if is_transient && attempt < self.config.max_retries {
+            if matches!(method, Method::GET | Method::HEAD)
+                && is_transient
+                && attempt < self.config.max_retries
+            {
                 let delay = retry_after.unwrap_or_else(|| {
                     let shift = u32::try_from(attempt).unwrap_or(10).min(10);
                     Duration::from_millis(self.config.base_backoff_ms.saturating_mul(1u64 << shift))

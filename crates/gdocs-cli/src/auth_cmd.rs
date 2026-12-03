@@ -18,8 +18,7 @@ use google_core::http::build_reqwest_client;
 use google_core::{
     account_cache_db_path, resolve_config_dir, AccountProfile, AccountTokenProvider, AuthMode,
     GoogleConfig, GoogleError, GoogleHttpClient, GoogleHttpConfig, GoogleStorage,
-    KeyringTokenStore, LoopbackListener, OAuthStartParams, TokenStore, DOCS_READ_SCOPES,
-    DOCS_WRITE_SCOPES,
+    KeyringTokenStore, LoopbackListener, OAuthStartParams, TokenStore,
 };
 use serde_json::{json, Value};
 
@@ -37,39 +36,8 @@ pub struct GlobalContext {
     pub no_nerd_fonts: bool,
 }
 
-#[derive(Debug, Args)]
-pub struct LoginArgs {
-    /// Authenticate via BYO OAuth 2.0 PKCE in the browser.
-    #[arg(long)]
-    pub oauth: bool,
-    /// Path to Google Cloud Console `client_secret_*.json`, or "auto" to pick the newest in Downloads.
-    #[arg(long, value_name = "PATH_OR_AUTO")]
-    pub oauth_file: Option<String>,
-    /// OAuth 2.0 client ID (required for --oauth unless --oauth-file is used).
-    #[arg(long)]
-    pub client_id: Option<String>,
-    /// Optional OAuth 2.0 client secret.
-    #[arg(long)]
-    pub client_secret: Option<String>,
-    /// Authenticate via gcloud Application Default Credentials.
-    #[arg(long)]
-    pub adc: bool,
-    /// Optional explicit path to application_default_credentials.json.
-    #[arg(long)]
-    pub adc_path: Option<PathBuf>,
-    /// Authenticate via a Google Cloud Service Account JSON key file.
-    #[arg(long)]
-    pub service_account: Option<PathBuf>,
-    /// Request read-only Docs & Drive scopes only.
-    #[arg(long)]
-    pub readonly: bool,
-    /// Print the OAuth URL without automatically opening the browser.
-    #[arg(long)]
-    pub no_browser: bool,
-    /// Optional corporate root CA PEM bundle path.
-    #[arg(long)]
-    pub ca_cert: Option<PathBuf>,
-}
+mod login_args;
+pub use login_args::LoginArgs;
 
 #[derive(Debug, Args, Default)]
 pub struct DoctorArgs {
@@ -204,11 +172,7 @@ pub async fn run_login(ctx: &GlobalContext, args: LoginArgs) -> Result<()> {
         .unwrap_or_else(|| config.active_account.clone());
     google_core::validate_account_name(&account)?;
 
-    let scopes: Vec<&str> = if args.readonly {
-        DOCS_READ_SCOPES.to_vec()
-    } else {
-        DOCS_WRITE_SCOPES.to_vec()
-    };
+    let scopes = args.scopes();
 
     let http = build_reqwest_client(Duration::from_secs(30), args.ca_cert.as_ref())?;
     let store = KeyringTokenStore::new(&config_dir);
@@ -216,7 +180,7 @@ pub async fn run_login(ctx: &GlobalContext, args: LoginArgs) -> Result<()> {
     let (auth_mode, token, email, client_id, client_secret, sa_path, adc_path, quota_project_id) =
         if let Some(sa) = args.service_account {
             let key = load_service_account_key(&sa)?;
-            let tok = exchange_service_account_token(&http, None, &key, &scopes).await?;
+            let tok = exchange_service_account_token(&http, None, &key, scopes).await?;
             (
                 AuthMode::ServiceAccount,
                 tok,
@@ -255,7 +219,7 @@ pub async fn run_login(ctx: &GlobalContext, args: LoginArgs) -> Result<()> {
             let auth_url = build_authorization_url(&OAuthStartParams {
                 client_id: &cid,
                 redirect_uri: &redirect_uri,
-                scopes: &scopes,
+                scopes,
                 state: &state,
                 code_challenge: &pkce.challenge,
                 auth_base_url: None,

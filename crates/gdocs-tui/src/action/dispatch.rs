@@ -240,7 +240,7 @@ pub(crate) fn toggle_mouse_capture(state: &mut TuiState) -> ActionOutcome {
 pub(crate) fn toggle_comments(state: &mut TuiState) {
     state.show_comments = !state.show_comments;
     if state.show_comments && state.metrics.narrow_mode {
-        state.focus = FocusPane::Comments;
+        focus_pane(state, FocusPane::Comments);
     } else if !state.show_comments && state.focus == FocusPane::Comments {
         state.focus = FocusPane::Reader;
         if state.zoomed_pane == Some(FocusPane::Comments) {

@@ -155,7 +155,7 @@ pub fn plan_append_markdown(
     };
 
     let tab_opt = non_empty_tab(&parsed.summary.tab_id);
-    let requests = build_markdown_insert_requests(&to_insert, insert_index, tab_opt);
+    let requests = build_markdown_insert_requests(&to_insert, insert_index, tab_opt, None);
 
     let before_tail = tail_excerpt(&parsed.markdown, 6);
     let after_tail = if before_tail.is_empty() {
@@ -210,10 +210,15 @@ pub fn plan_replace_section(
         requests.push(delete_content_range_req(delete_start, delete_end, tab_opt));
     }
     if !insert_md.is_empty() {
+        let insert_index = delete_start.min(safe_append_index(parsed.body_end_utf16));
+        if insert_index < delete_start {
+            insert_md.insert(0, '\n');
+        }
         requests.extend(build_markdown_insert_requests(
             &insert_md,
-            delete_start,
+            insert_index,
             tab_opt,
+            (insert_index < delete_start).then_some(delete_start),
         ));
     }
 
@@ -326,6 +331,7 @@ pub fn plan_replace_document(
             &insert_md,
             delete_start,
             tab_opt,
+            None,
         ));
     }
 
@@ -444,6 +450,7 @@ fn build_markdown_insert_requests(
     markdown: &str,
     insert_index: usize,
     tab_id: Option<&str>,
+    normal_body_start: Option<usize>,
 ) -> Vec<Value> {
     let mut plain_out = String::new();
     let mut heading_ranges: Vec<(usize, usize, &'static str)> = Vec::new();
@@ -481,6 +488,10 @@ fn build_markdown_insert_requests(
 
     let mut requests = vec![insert_text_req(insert_index, &plain_out, tab_id)];
 
+    // A paragraph split from the trailing heading inherits its named style.
+    if let Some(start) = normal_body_start.filter(|&start| start < cursor_utf16) {
+        heading_ranges.insert(0, (start, cursor_utf16, "NORMAL_TEXT"));
+    }
     for (start, end, named_style) in heading_ranges {
         requests.push(json!({
             "updateParagraphStyle": {

@@ -164,6 +164,28 @@ fn plan_append_and_replace_text_reject_empty_inputs() {
 }
 
 #[test]
+fn replace_empty_trailing_heading_inserts_a_body_before_the_final_newline() {
+    let raw = json!({"documentId":"empty-footer", "body":{"content":[{
+        "startIndex":1, "endIndex":8, "paragraph":{
+            "paragraphStyle":{"namedStyleType":"HEADING_1"},
+            "elements":[{"textRun":{"content":"Footer\n"}}]
+        }
+    }]}});
+    let parsed = parse_raw_tab(&raw, None).unwrap();
+    let plan = plan_replace_section(&parsed, "Footer", "**Body**", None).unwrap();
+    let req = &plan.batch_requests;
+    assert_eq!(req[0]["insertText"]["location"]["index"], 7);
+    assert_eq!(req[0]["insertText"]["text"], "\nBody");
+    assert_eq!(req[1]["updateParagraphStyle"]["range"]["startIndex"], 8);
+    assert_eq!(
+        req[1]["updateParagraphStyle"]["paragraphStyle"]["namedStyleType"],
+        "NORMAL_TEXT"
+    );
+    assert_eq!(req[2]["updateTextStyle"]["range"]["startIndex"], 8);
+    assert_eq!(req[2]["updateTextStyle"]["range"]["endIndex"], 12);
+}
+
+#[test]
 fn plan_replace_section_preserves_following_heading_newline() {
     let demo = DemoWorkspace::default_workspace();
     let raw = demo.get_raw_doc(DEMO_DOC_ROADMAP_ID).unwrap();

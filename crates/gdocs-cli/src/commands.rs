@@ -437,10 +437,10 @@ pub async fn run_serve(ctx: &GlobalContext, args: ServeArgs) -> Result<()> {
 pub async fn run_mcp(ctx: &GlobalContext, args: McpArgs) -> Result<()> {
     let read_only = ctx.read_only || args.read_only;
     let service = build_service_or_public(ctx, read_only)?;
-    let handler = GdocsMcpHandler::new(service);
     let cfg = McpServerConfig::new("gdocs", env!("CARGO_PKG_VERSION"))
-        .with_read_only(read_only)
+        .with_read_only(read_only || service.is_readonly())
         .with_max_output_chars(args.max_output_chars);
+    let handler = GdocsMcpHandler::new(service);
     run_stdio(cfg, handler).await?;
     Ok(())
 }

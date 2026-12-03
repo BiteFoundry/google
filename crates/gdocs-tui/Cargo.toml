@@ -9,6 +9,7 @@ description = "RTT-style editorial terminal UI for @bitefoundry/gdocs"
 [dependencies]
 anyhow.workspace = true
 arboard.workspace = true
+bitefoundry-runtime.workspace = true
 bitefoundry-theme.workspace = true
 bitefoundry-tui-chrome.workspace = true
 bitefoundry-tui-mouse.workspace = true
@@ -20,3 +21,5 @@ unicode-width.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
+tempfile.workspace = true
+tokio.workspace = true

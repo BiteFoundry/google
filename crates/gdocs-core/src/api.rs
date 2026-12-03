@@ -78,8 +78,31 @@ impl GdocsApiClient {
         let mut url = Url::parse(&format!("{base}/drive/v3/files/{doc_id}")).map_err(|err| {
             GoogleError::InvalidInput(format!("invalid Drive move URL for '{doc_id}': {err}"))
         })?;
+        #[derive(Deserialize)]
+        struct FileParents {
+            #[serde(default)]
+            parents: Vec<String>,
+        }
+
         url.query_pairs_mut()
-            .append_pair("addParents", parent_id)
+            .append_pair("supportsAllDrives", "true")
+            .append_pair("fields", "parents");
+        let current: FileParents = self.http.get_json(url.as_str()).await?;
+        url.set_query(None);
+        if !current.parents.iter().any(|id| id == parent_id) {
+            url.query_pairs_mut().append_pair("addParents", parent_id);
+        }
+        let remove: Vec<_> = current
+            .parents
+            .into_iter()
+            .filter(|id| id != parent_id)
+            .collect();
+        if !remove.is_empty() {
+            url.query_pairs_mut()
+                .append_pair("removeParents", &remove.join(","));
+        }
+        url.query_pairs_mut()
+            .append_pair("supportsAllDrives", "true")
             .append_pair("fields", "id,name,parents,webViewLink");
         self.http.patch_json(url.as_str(), &json!({})).await
     }
@@ -118,6 +141,8 @@ impl GdocsApiClient {
         let mut url = Url::parse(&format!("{base}/drive/v3/files"))
             .map_err(|err| GoogleError::InvalidInput(format!("invalid Drive files URL: {err}")))?;
         url.query_pairs_mut()
+            .append_pair("supportsAllDrives", "true")
+            .append_pair("includeItemsFromAllDrives", "true")
             .append_pair("q", &clauses.join(" and "))
             .append_pair("pageSize", &page_size.to_string())
             .append_pair("orderBy", "modifiedTime desc")
@@ -180,7 +205,28 @@ impl GdocsApiClient {
             payload["quotedFileContent"] = json!({ "value": q });
         }
 
-        let created: DriveCommentWire = self.http.post_json(url.as_str(), &payload).await?;
+        let created: DriveCommentWire =
+            self.http
+                .post_json(url.as_str(), &payload)
+                .await
+                .map_err(|mut err| {
+                    let message = match &mut err {
+                        GoogleError::InsufficientScope { hint, .. } => hint,
+                        GoogleError::NotFound { message, .. }
+                        | GoogleError::ApiError {
+                            status: 403,
+                            message,
+                            ..
+                        } => message,
+                        _ => return err,
+                    };
+                    message.push_str(concat!(
+                        ". Check the document ID and your comment permission. With drive.file, ",
+                        "gdocs can comment on files created or opened through the app. For other ",
+                        "documents, run gdocs login --full-drive --oauth-file auto."
+                    ));
+                    err
+                })?;
         Ok(created.into())
     }
 }

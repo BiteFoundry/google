@@ -102,6 +102,52 @@ async fn retries_429_respecting_retry_after_and_succeeds() {
 }
 
 #[tokio::test]
+async fn mutations_send_only_once_on_transient_errors() {
+    use axum::{extract::Path, routing::any};
+    use serde_json::{json, Value};
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let app = Router::new()
+        .route(
+            "/{status}",
+            any(
+                |State(hits): State<Arc<AtomicUsize>>, Path(status): Path<u16>| async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    StatusCode::from_u16(status).unwrap()
+                },
+            ),
+        )
+        .with_state(hits.clone());
+    let base = spawn_mock(app).await;
+    let client = GoogleHttpClient::new(
+        GoogleHttpConfig {
+            max_retries: 2,
+            base_backoff_ms: 0,
+            ..Default::default()
+        },
+        Arc::new(StaticTokenProvider::new("tok")),
+    )
+    .unwrap();
+    for status in [429, 500, 502, 503, 504] {
+        let url = format!("{base}/{status}");
+        for result in [
+            client
+                .post_json::<_, Value>(&url, &json!({}))
+                .await
+                .map(drop),
+            client
+                .patch_json::<_, Value>(&url, &json!({}))
+                .await
+                .map(drop),
+            client.delete(&url).await,
+        ] {
+            assert_eq!(result.unwrap_err().status_code(), Some(status));
+        }
+        assert_eq!(hits.swap(0, Ordering::SeqCst), 3, "status {status}");
+    }
+}
+
+#[tokio::test]
 async fn retries_503_and_returns_rate_limited_when_429_exhausted() {
     let hits_503 = Arc::new(AtomicUsize::new(0));
     let app = Router::new()

@@ -1,6 +1,7 @@
 //! Contract tests for `gdocs-core`: multi-tab parsing, Markdown rendering, UTF-16 safe editing,
 //! demo workspace + Korean LIKE search, and local `axum` mock Google Docs/Drive API E2E.
 
+use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc, Mutex,
@@ -10,7 +11,7 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
-    routing::{get, patch, post},
+    routing::{get, post},
     Json, Router,
 };
 use gdocs_core::{
@@ -498,7 +499,9 @@ async fn spawn_mock_google_api() -> (String, MockGoogleState) {
         )
         .route(
             "/drive/v3/files",
-            get(|| async {
+            get(|Query(q): Query<HashMap<String, String>>| async move {
+                assert_eq!(q["supportsAllDrives"], "true");
+                assert_eq!(q["includeItemsFromAllDrives"], "true");
                 Json(json!({
                     "files": [{
                         "id": MOCK_DOC_ID,
@@ -515,10 +518,16 @@ async fn spawn_mock_google_api() -> (String, MockGoogleState) {
         )
         .route(
             "/drive/v3/files/{file_id}",
-            patch(
+            get(|Query(q): Query<HashMap<String, String>>| async move {
+                assert_eq!(q["fields"], "parents");
+                assert_eq!(q["supportsAllDrives"], "true");
+                Json(json!({ "parents": ["previous-folder"] }))
+            }).patch(
                 |State(st): State<MockGoogleState>,
                  Path(file_id): Path<String>,
-                 Query(q): Query<std::collections::HashMap<String, String>>| async move {
+                 Query(q): Query<HashMap<String, String>>| async move {
+                    assert_eq!(q["supportsAllDrives"], "true");
+                    assert_eq!(q["removeParents"], "previous-folder");
                     *st.moved_parent.lock().unwrap() = q.get("addParents").cloned();
                     Json(json!({
                         "id": file_id,
@@ -552,7 +561,12 @@ async fn spawn_mock_google_api() -> (String, MockGoogleState) {
                     ]
                 }))
             })
-            .post(|Json(body): Json<Value>| async move {
+            .post(|Path(id): Path<String>, Json(body): Json<Value>| async move {
+                match id.as_str() {
+                    "missing-doc-12345" => return StatusCode::NOT_FOUND.into_response(),
+                    "forbidden-doc-12345" => return StatusCode::FORBIDDEN.into_response(),
+                    _ => {}
+                }
                 Json(json!({
                     "id": "c-new",
                     "content": body["content"].as_str().unwrap_or(""),
@@ -561,7 +575,7 @@ async fn spawn_mock_google_api() -> (String, MockGoogleState) {
                     "author": { "displayName": "Me" },
                     "createdTime": "2026-11-29T00:00:00Z",
                     "replies": []
-                }))
+                })).into_response()
             }),
         )
         .with_state(state.clone());
@@ -625,6 +639,13 @@ async fn mock_google_api_e2e_read_list_comments_and_edits() {
         .unwrap();
     assert_eq!(added.id, "c-new");
     assert_eq!(added.quote.as_deref(), Some("Alpha"));
+
+    for (id, status) in [("missing-doc-12345", 404), ("forbidden-doc-12345", 403)] {
+        let err = svc.add_comment(id, "Review", None).await.unwrap_err();
+        assert_eq!(err.status_code(), Some(status));
+        assert!(err.to_string().contains("drive.file"));
+        assert!(err.to_string().contains("gdocs login --full-drive"));
+    }
 
     // 3. dry_run performs ZERO remote batchUpdate calls
     let dry = svc

@@ -65,8 +65,8 @@ fn no_nerd_fonts_renders_ascii_workspace_chrome_and_preserves_document_text() {
     for row in [0, 42, 43] {
         assert!(lines[row].is_ascii(), "row {row}: {}", lines[row]);
     }
-    assert_eq!(buf[(0, 0)].symbol(), "+");
-    assert_eq!(buf[(0, 1)].symbol(), "|");
+    assert!(lines[0].contains("[D] gdocs"), "row 0: {}", lines[0]);
+    assert!(lines[0].contains("[r Refresh]"), "row 0: {}", lines[0]);
     assert_eq!(buf[(state.metrics.reader_area.x - 1, 1)].symbol(), "|");
     assert_eq!(buf[(state.metrics.comments_area.x - 1, 1)].symbol(), "|");
     for (x, y, width) in [
@@ -106,7 +106,11 @@ fn help_fits_60x20_inside_the_frame_and_shows_the_full_tab_label() {
         assert!(modal.bottom() <= 18);
         assert_eq!(state.hitmap.hit(30, 19), Some(HitTarget::OverlayBackdrop));
         for x in 0..60 {
-            assert_eq!(buf[(x, 18)], base[(x, 18)], "outer frame at column {x}");
+            assert_eq!(
+                buf[(x, 18)].symbol(),
+                base[(x, 18)].symbol(),
+                "backdrop row preserved beneath help modal at column {x}"
+            );
         }
         let text = buffer_to_text(&buf);
         assert!(
@@ -262,7 +266,7 @@ fn s2_3_and_s2_5_editor_handoff_gating_and_destructive_uppercase_y_confirm() {
     assert!(confirm.edit.added_lines >= 2);
     state.pending_confirm = Some(confirm);
 
-    // Confirm modal renders blast-radius metadata and `[Shift+Y] Confirm`.
+    // Confirm modal renders blast-radius metadata and `Shift+Y Confirm` pill.
     let modal_txt = buffer_to_text(&draw_to_buffer(&mut state, 120, 30));
     assert!(
         modal_txt.contains("Push Markdown Edit to Google Docs"),
@@ -270,10 +274,7 @@ fn s2_3_and_s2_5_editor_handoff_gating_and_destructive_uppercase_y_confirm() {
     );
     assert!(modal_txt.contains(&doc.doc_id), "modal:\n{modal_txt}");
     assert!(modal_txt.contains(&doc.revision_id), "modal:\n{modal_txt}");
-    assert!(
-        modal_txt.contains("[Shift+Y] Confirm"),
-        "modal:\n{modal_txt}"
-    );
+    assert!(modal_txt.contains("Shift+Y Confirm"), "modal:\n{modal_txt}");
 
     // Muscle-memory `Enter`, lowercase `y`, and unshifted Korean `ㅛ` MUST be ignored!
     for rejected in [
@@ -335,7 +336,7 @@ fn s2_4_action_registry_which_key_leader_chords_popup_and_expiry() {
     let go_popup = buffer_to_text(&draw_to_buffer(&mut state, 120, 20));
     assert!(go_popup.contains("g · Go"), "popup:\n{go_popup}");
     assert!(go_popup.contains("Go to Documents"), "popup:\n{go_popup}");
-    assert!(go_popup.contains("[Esc] Cancel"), "popup:\n{go_popup}");
+    assert!(go_popup.contains("Esc Cancel"), "popup:\n{go_popup}");
 
     // `d` completes `gd` -> focuses Documents and closes leader popup.
     handle_key_event(&mut state, key(KeyCode::Char('d'), KeyModifiers::NONE));
@@ -523,7 +524,16 @@ fn s2_6_four_tier_color_and_ascii_icon_matrix_renders_cleanly() {
             state.pending_confirm =
                 Some(build_edit_confirm(&doc, format!("{}\n+edit", doc.markdown)));
             let conf_txt = buffer_to_text(&draw_to_buffer(&mut state, 120, 30));
-            assert!(conf_txt.contains("[Shift+Y] Confirm"));
+            let expected_confirm = if state.palette.tokens().supports_tonal_surfaces() {
+                "Shift+Y Confirm"
+            } else {
+                "[Shift+Y] Confirm"
+            };
+            assert!(
+                conf_txt.contains(expected_confirm),
+                "expected {expected_confirm:?} for tier={tier:?} ascii={}:\n{conf_txt}",
+                icons.is_ascii()
+            );
 
             // Onboarding also renders cleanly in every tier/icon combo
             let mut ob = TuiState::new_onboarding("editorial-dark", None);

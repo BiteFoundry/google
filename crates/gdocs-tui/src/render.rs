@@ -11,9 +11,9 @@ use crate::actions_registry::{
     hint_action, leader_title, responsive_hint_tiers, GdocsActionId, GDOCS_ACTIONS,
 };
 use crate::chrome::{
-    draw_rounded_frame, middle_truncate, paint_vertical_divider, render_confirm_modal_with_layout,
-    render_responsive_keycap_hints_clickable, render_which_key_for_leader, truncate_width_ascii,
-    ConfirmModalLayout, FrameHeader, FrameHint,
+    draw_surface_frame, fill_surface, middle_truncate, paint_vertical_divider,
+    render_confirm_modal_with_layout, render_responsive_keycap_hints_clickable,
+    render_which_key_for_leader, truncate_width_ascii, ConfirmModalLayout, FrameHeader, FrameHint,
 };
 use crate::doc_view::render_doc_view;
 use crate::hitmap::{ButtonId, DividerId, HitTarget};
@@ -90,7 +90,7 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
             tabs: &[],
             hints: &hints,
         };
-        let inner = draw_rounded_frame(
+        let inner = draw_surface_frame(
             frame.buffer_mut(),
             frame_area,
             &header,
@@ -175,7 +175,7 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
             tabs: &[],
             hints: &hints,
         };
-        let inner = draw_rounded_frame(
+        let inner = draw_surface_frame(
             frame.buffer_mut(),
             frame_area,
             &header,
@@ -344,20 +344,26 @@ fn render_workspace_panes(buf: &mut Buffer, inner: Rect, state: &mut TuiState) {
     };
     let center_rect = Rect::new(center_x, inner.y, center_w, inner.height);
 
-    // Paint left sidebar
-    render_left_sidebar(buf, left_rect, state);
-
-    // Paint left vertical hairline divider `│` + generous 3-col hit rect
     let mut frame_styles = state.palette.frame_styles();
     frame_styles.ascii = state.icons.is_ascii();
-    paint_vertical_divider(
-        buf,
-        div_left_x,
-        inner.y,
-        inner.height,
-        state.divider_drag.active_id() == Some(DividerId::Left),
-        &frame_styles,
-    );
+    let show_hairlines = !frame_styles.use_tonal_chrome();
+
+    // Paint left sidebar on subtle tonal surface
+    fill_surface(buf, left_rect, frame_styles.sidebar);
+    render_left_sidebar(buf, left_rect, state);
+
+    // Paint left vertical hairline divider `│` when dragging or on non-tonal terminals
+    let left_dragging = state.divider_drag.active_id() == Some(DividerId::Left);
+    if left_dragging || show_hairlines {
+        paint_vertical_divider(
+            buf,
+            div_left_x,
+            inner.y,
+            inner.height,
+            left_dragging,
+            &frame_styles,
+        );
+    }
     state.hitmap.push(
         divider_hit_rect(div_left_x, inner.y, inner.height, 1),
         HitTarget::PaneDivider(DividerId::Left),
@@ -372,18 +378,22 @@ fn render_workspace_panes(buf: &mut Buffer, inner: Rect, state: &mut TuiState) {
         let right_x = div_right_x.saturating_add(1);
         let right_rect = Rect::new(right_x, inner.y, right_w, inner.height);
 
-        paint_vertical_divider(
-            buf,
-            div_right_x,
-            inner.y,
-            inner.height,
-            state.divider_drag.active_id() == Some(DividerId::Right),
-            &frame_styles,
-        );
+        let right_dragging = state.divider_drag.active_id() == Some(DividerId::Right);
+        if right_dragging || show_hairlines {
+            paint_vertical_divider(
+                buf,
+                div_right_x,
+                inner.y,
+                inner.height,
+                right_dragging,
+                &frame_styles,
+            );
+        }
         state.hitmap.push(
             divider_hit_rect(div_right_x, inner.y, inner.height, 1),
             HitTarget::PaneDivider(DividerId::Right),
         );
+        fill_surface(buf, right_rect, frame_styles.sidebar);
         render_right_comments(buf, right_rect, state);
     } else {
         state.metrics.comments_area = Rect::ZERO;
@@ -425,6 +435,12 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     let y = area.y;
     let p = &state.palette;
     let ascii = state.icons.is_ascii();
+    let bar_style = p.styles.tokens().surface_bar_style();
+    fill_surface(buf, area, bar_style);
+    let with_bar_bg = |st: Style| match bar_style.bg {
+        Some(bg) => st.bg(bg),
+        None => st,
+    };
 
     // Right-aligned mouse toggle + widest-first responsive keycap-highlighted hints
     // derived from `GDOCS_ACTIONS` single-source-of-truth registry.
@@ -473,9 +489,9 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
         y,
         hints_budget,
         hint_sets,
-        p.keycap(),
-        p.muted(),
-        p.rule(),
+        with_bar_bg(p.keycap()),
+        with_bar_bg(p.muted()),
+        with_bar_bg(p.rule()),
         ascii,
         &mut state.hitmap,
         |target| target,
@@ -530,29 +546,35 @@ fn render_status_bar(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     };
 
     let mut cx = area.x.saturating_add(1);
-    let badge_style = if state.demo_mode {
+    let badge_style = with_bar_bg(if state.demo_mode {
         p.badge_warn()
     } else if state.onboarding {
         p.muted()
     } else {
         p.badge_ok()
-    };
+    });
     let bw = u16::try_from(UnicodeWidthStr::width(badge.as_str())).unwrap_or(0);
     if cx.saturating_add(bw) < left_limit {
         buf.set_stringn(cx, y, &badge, usize::from(bw), badge_style);
         cx = cx.saturating_add(bw);
     }
     if cx.saturating_add(3) < left_limit {
-        buf.set_stringn(cx, y, if ascii { " | " } else { " · " }, 3, p.muted());
+        buf.set_stringn(
+            cx,
+            y,
+            if ascii { " | " } else { " · " },
+            3,
+            with_bar_bg(p.muted()),
+        );
         cx = cx.saturating_add(3);
         let detail_budget = usize::from(left_limit.saturating_sub(cx));
-        let detail_style = if state.link_hits.hovered_url(state.hover.pos).is_some() {
+        let detail_style = with_bar_bg(if state.link_hits.hovered_url(state.hover.pos).is_some() {
             p.link()
         } else if state.toast.is_some() {
             p.primary()
         } else {
             p.muted()
-        };
+        });
         buf.set_stringn(
             cx,
             y,

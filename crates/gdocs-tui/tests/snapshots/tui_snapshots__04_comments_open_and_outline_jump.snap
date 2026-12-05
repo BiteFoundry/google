@@ -2,27 +2,27 @@
 source: crates/gdocs-tui/tests/tui_snapshots.rs
 expression: buffer_to_text(&buf)
 ---
-╭─ ▤ gdocs  ◆ Demo  ──────────────────────────────────────────── [r Refresh]  c Comments (2)  [Ctrl+T Theme] [? Help] ─╮
-│─ Documents (4) ──────────────│   DOC  BiteFoundry Google Docs v0.1 설계서 🚀          │─ Comments (2 open) ──────────│
-│┃ ★ BiteFoundry Google Doc…   │   Overview & Architecture   회의록 & 결정사항          │ Alex Kim            ● open │ │
-│  ★ 2026 Q4 Product Roadmap   │  rev-demo-spec-42 · 4 sections · 860 …   ↗ Open [o]    │ ▎ 이모지 🚀 및 한글 UTF-16 │ │
-│  On-Call Incident Runbook…   │  ━━━━━━─────────────────────────────────────────────   │ ▎ 안전 편집 엔진           │ │
-│  주간 엔지니어링 회의록 (…   │  ─────────┼─────────────────────────────────┼─────     │ UTF-16 surrogate pair 계산 │ │
-│                              │  google-… │ OAuth PKCE / ADC / SQLite WAL … │ Rea…     │ 시 이모지(🚀)가 2 units인  │ │
-│                              │  gdocs-c… │ Multi-tab parser, UTF-16 edit,… │ Rea…     │ 점 꼭 테스트에 포함합시다. │ │
-│                              │  gdocs-c… │ Thin binary + --demo TUI        │ Rea…     │  ↳ Jiwon Park              │ │
-│─ Outline ────────────────────│                                                        │   네! gdocs_contract.rs에  │ │
-│  Overview & Architecture 🚀  │  Safety Invariants                                     │   한글+이모지 경계 테스트  │ │
-│    Core Components           │                                                        │   추가 완료했습니다.       │ │
-│┃     Safety Invariants       │  • UTF-16 code unit indexing (Hangul=1, Emoji=2)     │ │                            │ │
-│    Launch Checklist          │    ◦ Protected trailing newline at body_end - 1      │ │ Minseo Lee          ● open │ │
-│                              │  • Compact 모드 기본 8,000자 제한 & writeControl     │ │ ▎ Compact 모드 기본 8,000  │ │
-│                              │    optimistic lock                                   │ │ ▎ 자 제한                  │ │
-│                              │                                                      │ │ Please keep compact mode   │ │
-│                              │  Launch Checklist                                    │ │ default at 8,000 chars for │ │
-│                              │                                                      │ │ MCP agents.                  │
-│                              │  ☑ Implement google-core foundation                  │ │                              │
-│                              │  ☑ Add UTF-16 dry-run unified diff                   │ │ Devon Choi      ✓ resolved   │
-│                              │  ☐ Ship Wave G2-2 rtt editorial TUI                  │ │ ▎ 127.0.0.1:8794             │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  ▤ gdocs   ◆ Demo                                                  r Refresh   c Comments (2)   Ctrl+T Theme   ? Help
+─ Documents (4) ───────────────    DOC  BiteFoundry Google Docs v0.1 설계서 🚀           ─ Comments (2 open) ───────────
+┃ ★ BiteFoundry Google Docs…       Overview & Architecture   회의록 & 결정사항            Alex Kim             ● open │
+  ★ 2026 Q4 Product Roadmap       rev-demo-spec-42 · 4 sections · 860 …   ↗ Open [o]      ▎ 이모지 🚀 및 한글 UTF-16  │
+  On-Call Incident Runbook …      ━━━━━━─────────────────────────────────────────────     ▎ 안전 편집 엔진            │
+  주간 엔지니어링 회의록 (W…      Crate    │ Role                            │ Sta…       UTF-16 surrogate pair 계산  │
+                                  ─────────┼─────────────────────────────────┼─────       시 이모지(🚀)가 2 units인   │
+                                  google-… │ OAuth PKCE / ADC / SQLite WAL … │ Rea…       점 꼭 테스트에 포함합시다.  │
+                                  gdocs-c… │ Multi-tab parser, UTF-16 edit,… │ Rea…        ↳ Jiwon Park               │
+                                  gdocs-c… │ Thin binary + --demo TUI        │ Rea…         네! gdocs_contract.rs에   │
+─ Outline ─────────────────────                                                             한글+이모지 경계 테스트   │
+  Overview & Architecture 🚀      Safety Invariants                                         추가 완료했습니다.        │
+    Core Components                                                                   │                               │
+┃     Safety Invariants           • UTF-16 code unit indexing (Hangul=1, Emoji=2)     │   Minseo Lee           ● open │
+    Launch Checklist                ◦ Protected trailing newline at body_end - 1      │   ▎ Compact 모드 기본 8,000자 │
+                                  • Compact 모드 기본 8,000자 제한 & writeControl     │   ▎ 제한                      │
+                                    optimistic lock                                   │   Please keep compact mode    │
+                                                                                      │   default at 8,000 chars for  │
+                                  Launch Checklist                                    │   MCP agents.                 │
+                                                                                      │                               │
+                                  ☑ Implement google-core foundation                  │   Devon Choi       ✓ resolved
+                                  ☑ Add UTF-16 dry-run unified diff                   │   ▎ 127.0.0.1:8794
+                                  ☐ Ship Wave G2-2 rtt editorial TUI                  │   Confirmed port 8794 does
  demo · theme: editorial-light                   [Alt+M] Mouse:ON  / Search · Ctrl+K Cmd · o Open · c Comments · q Quit

@@ -2,39 +2,39 @@
 source: crates/gdocs-tui/tests/tui_snapshots.rs
 expression: buffer_to_text(&buf)
 ---
-╭─ ▤ gdocs  ◆ Demo  ──────────────────────────────────────────── [r Refresh] [c Comments (2)] [Ctrl+T Theme] [? Help] ─╮
-│─ Documents (4) ──────────────│   DOC  BiteFoundry Google Docs v0.1 설계서 🚀                                         │
-│┃ ★ BiteFoundry Google Doc…   │   Overview & Architecture   회의록 & 결정사항                                         │
-│  ★ 2026 Q4 Product Roadmap   │  rev-demo-spec-42 · 4 sections · 860 chars · ~1 min                     ↗ Open [o]    │
-│  On-Call Incident Runbook…   │  ━━━━━━────────────────────────────────────────────────────────────────────────────   │
-│  주간 엔지니어링 회의록 (…   │  Overview & Architecture 🚀                                                           │
-│                          ╭ Theme Picker (16) ─────────────────────────────────────────────╮                          │
-│                          │ / Type / to filter themes...                                   │                          │
-│                          │  Default (Terminal)       ░░ ██ ██ ██ ░░ [Term]                │ 지 🚀 및 한글 UTF-16     │
-│                          │  Midnight Dark            ██ ██ ██ ██ ██ [Dark]                │P tools. See Google       │
-│                          │  Obsidian Dark            ██ ██ ██ ██ ██ [Dark]                │                          │
-│                          │  Daylight Light           ██ ██ ██ ██ ██ [Light]               │                          │
-│                          │  Warm Paper               ██ ██ ██ ██ ██ [Light]               │                          │
-│                          │  Catppuccin Mocha         ██ ██ ██ ██ ██ [Dark]                │                          │
-│─ Outline ────────────────│  Catppuccin Latte         ██ ██ ██ ██ ██ [Light]               │tatus                     │
-│┃ Overview & Architecture │  Tokyo Night              ██ ██ ██ ██ ██ [Dark]                │─────                     │
-│    Core Components       │  Gruvbox Dark             ██ ██ ██ ██ ██ [Dark]                │eady                      │
-│      Safety Invariants   │  Gruvbox Light            ██ ██ ██ ██ ██ [Light]               │eady                      │
-│    Launch Checklist      │  Nord                     ██ ██ ██ ██ ██ [Dark]                │eady                      │
-│                          │  Dracula                  ██ ██ ██ ██ ██ [Dark]                │                          │
-│                          │  Everforest Dark          ██ ██ ██ ██ ██ [Dark]                │                          │
-│                          │  Rosé Pine                ██ ██ ██ ██ ██ [Dark]                │                          │
-│                          │  Editorial Dark           ░░ ██ ██ ██ ██ [Dark]                │                          │
-│                          │▶ Editorial Light          ░░ ██ ██ ██ ██ [Light]               │                          │
-│                          │                                                                │lock                      │
-│                          │                                                                │                          │
-│                          │ ↑/↓ Live Preview · Enter Save · / Filter · Esc Revert          │                          │
-│                          ╰────────────────────────────────────────────────────────────────╯                          │
-│                              │  ☑ Implement google-core foundation                                                   │
-│                              │  ☑ Add UTF-16 dry-run unified diff                                                    │
-│                              │  ☐ Ship Wave G2-2 rtt editorial TUI                                                   │
-│                              │                                                                                       │
-│                              │                                                                                       │
-│                              │                                                                                       │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  ▤ gdocs   ◆ Demo                                                  r Refresh   c Comments (2)   Ctrl+T Theme   ? Help
+─ Documents (4) ───────────────    DOC  BiteFoundry Google Docs v0.1 설계서 🚀
+┃ ★ BiteFoundry Google Docs…       Overview & Architecture   회의록 & 결정사항
+  ★ 2026 Q4 Product Roadmap       rev-demo-spec-42 · 4 sections · 860 chars · ~1 min                      ↗ Open [o]
+  On-Call Incident Runbook …      ━━━━━━─────────────────────────────────────────────────────────────────────────────
+  주간 엔지니어링 회의록 (W…      Overview & Architecture 🚀
+                           ▎ Theme Picker (16)                                          Esc
+                             / Type / to filter themes...
+                              Default (Terminal)       ░░ ██ ██ ██ ░░ [Term]                  지 🚀 및 한글 UTF-16 안
+                              Midnight Dark            ██ ██ ██ ██ ██ [Dark]                 tools. See Google Docs
+                              Obsidian Dark            ██ ██ ██ ██ ██ [Dark]
+                              Daylight Light           ██ ██ ██ ██ ██ [Light]
+                              Warm Paper               ██ ██ ██ ██ ██ [Light]
+                              Catppuccin Mocha         ██ ██ ██ ██ ██ [Dark]
+                              Catppuccin Latte         ██ ██ ██ ██ ██ [Light]                tatus
+─ Outline ─────────────────   Tokyo Night              ██ ██ ██ ██ ██ [Dark]                 ─────
+┃ Overview & Architecture     Gruvbox Dark             ██ ██ ██ ██ ██ [Dark]                 eady
+    Core Components           Gruvbox Light            ██ ██ ██ ██ ██ [Light]                eady
+      Safety Invariants       Nord                     ██ ██ ██ ██ ██ [Dark]                 eady
+    Launch Checklist          Dracula                  ██ ██ ██ ██ ██ [Dark]
+                              Everforest Dark          ██ ██ ██ ██ ██ [Dark]
+                              Rosé Pine                ██ ██ ██ ██ ██ [Dark]
+                              Editorial Dark           ░░ ██ ██ ██ ██ [Dark]
+                            ▎ Editorial Light          ░░ ██ ██ ██ ██ [Light]
+                                                                                             lock
+
+                             ↑/↓ Live Preview · Enter Save · / Filter · Esc Revert
+
+                                  ☑ Implement google-core foundation
+                                  ☑ Add UTF-16 dry-run unified diff
+                                  ☐ Ship Wave G2-2 rtt editorial TUI
+
+
+
+
  demo · theme: editorial-light                   [Alt+M] Mouse:ON  / Search · Ctrl+K Cmd · o Open · c Comments · q Quit

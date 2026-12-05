@@ -2,33 +2,33 @@
 source: crates/gdocs-tui/tests/wave_s2_snapshots.rs
 expression: txt
 ---
-╭─ ▤ gdocs  ● work  ──────────────────────────────────────────── [r Refresh] [c Comments (2)] [Ctrl+T Theme] [? Help] ─╮
-│─ Documents (4) ──────────────│   DOC  BiteFoundry Google Docs v0.1 설계서 🚀                                         │
-│┃ ★ BiteFoundry Google Doc…   │   Overview & Architecture   회의록 & 결정사항                                         │
-│  ★ 2026 Q4 Product Roadmap   │  rev-demo-spec-42 · 4 sections · 860 chars · ~1 min                     ↗ Open [o]    │
-│  On-Call Incident Runbook…   │  ━━━━━━────────────────────────────────────────────────────────────────────────────   │
-│  주간 엔지니어링 회의록 (…   │  Overview & Architecture 🚀                                                         │ │
-│                              │  ──────────────────────────                                                         │ │
-│                              │                                                                                     │ │
-│                              │  BiteFoundry gdocs v0.1 provides a fast terminal reader, 이모지 🚀 및 한글 UTF-16   │ │
-│                          ╭─ Push Markdown Edit to Google Docs ────────────────────────────╮P tools. See Google     │ │
-│                          │                                                                │                        │ │
-│                          │ Apply external editor changes to the remote Google Doc? This   │                        │ │
-│─ Outline ────────────────│ overwrites the current tab body.                               │                        │ │
-│┃ Overview & Architecture │                                                                │                        │ │
-│    Core Components       │ Document  BiteFoundry Google Docs v0.1 설계서 🚀               │tatus                   │ │
-│      Safety Invariants   │ Doc ID    demo-spec-v01-bitefoundry                            │─────                   │ │
-│    Launch Checklist      │ Revision  rev-demo-spec-42                                     │eady                    │ │
-│                          │ Diff      +3 / -0 lines                                        │eady                    │ │
-│                          │────────────────────────────────────────────────────────────────│eady                    │ │
-│                          │ [Shift+Y] Confirm   [Esc/n] Cancel                             │                        │ │
-│                          ╰────────────────────────────────────────────────────────────────╯                        │ │
-│                              │                                                                                     │ │
-│                              │  • UTF-16 code unit indexing (Hangul=1, Emoji=2)                                    │ │
-│                              │    ◦ Protected trailing newline at body_end - 1                                     │ │
-│                              │  • Compact 모드 기본 8,000자 제한 & writeControl optimistic lock                    │ │
-│                              │                                                                                       │
-│                              │  Launch Checklist                                                                     │
-│                              │                                                                                       │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  ▤ gdocs   ● work                                                  r Refresh   c Comments (2)   Ctrl+T Theme   ? Help
+─ Documents (4) ───────────────    DOC  BiteFoundry Google Docs v0.1 설계서 🚀
+┃ ★ BiteFoundry Google Docs…       Overview & Architecture   회의록 & 결정사항
+  ★ 2026 Q4 Product Roadmap       rev-demo-spec-42 · 4 sections · 860 chars · ~1 min                      ↗ Open [o]
+  On-Call Incident Runbook …      ━━━━━━─────────────────────────────────────────────────────────────────────────────
+  주간 엔지니어링 회의록 (W…      Overview & Architecture 🚀                                                          │
+                                  ──────────────────────────                                                          │
+                                                                                                                      │
+                                  BiteFoundry gdocs v0.1 provides a fast terminal reader, 이모지 🚀 및 한글 UTF-16 안 │
+                           ▎ Push Markdown Edit to Google Docs                          Esc  tools. See Google Docs   │
+                                                                                                                      │
+                             Apply external editor changes to the remote Google Doc? This                             │
+─ Outline ─────────────────  overwrites the current tab body.                                                         │
+┃ Overview & Architecture                                                                                             │
+    Core Components          Document  BiteFoundry Google Docs v0.1 설계서 🚀                tatus                    │
+      Safety Invariants      Doc ID    demo-spec-v01-bitefoundry                             ─────                    │
+    Launch Checklist         Revision  rev-demo-spec-42                                      eady                     │
+                             Diff      +3 / -0 lines                                         eady                     │
+                            ──────────────────────────────────────────────────────────────── eady                     │
+                              Shift+Y Confirm    Esc/n Cancel                                                         │
+                                                                                                                      │
+                                                                                                                      │
+                                  • UTF-16 code unit indexing (Hangul=1, Emoji=2)                                     │
+                                    ◦ Protected trailing newline at body_end - 1                                      │
+                                  • Compact 모드 기본 8,000자 제한 & writeControl optimistic lock                     │
+                                                                                                                      │
+                                  Launch Checklist                                                                    │
+
+                                  ☑ Implement google-core foundation
  work · theme: editorial-light                   [Alt+M] Mouse:ON  / Search · Ctrl+K Cmd · o Open · c Comments · q Quit

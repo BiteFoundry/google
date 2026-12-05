@@ -2,27 +2,27 @@
 source: crates/gdocs-tui/tests/wave_s2_snapshots.rs
 expression: txt
 ---
-╭─ ▤ gdocs  ◆ Demo  ──────────────────────────────────────────── [r Refresh] [c Comments (2)] [Ctrl+T Theme] [? Help] ─╮
-│─ Documents (4) ──────────────│   DOC  BiteFoundry Google Docs v0.1 설계서 🚀                                         │
-│┃ ★ BiteFoundry Google Doc…   │   Overview & Architecture   회의록 & 결정사항                                         │
-│  ★ 2026 Q4 Product Roadmap   │  rev-demo-spec-42 · 4 sections · 860 chars · ~1 min                     ↗ Open [o]    │
-│  On-Call Incident Runbook…   │  ━━━━━━────────────────────────────────────────────────────────────────────────────   │
-│  주간 엔지니어링 회의록 (…   │  Overview & Architecture 🚀                                                         │ │
-│                              │  ──────────────────────────                                                         │ │
-│                              │                                                                                     │ │
-│                              │  BiteFoundry gdocs v0.1 provides a fast terminal reader, 이모지 🚀 및 한글 UTF-16   │ │
-│─ Outline ────────────────────│  안전 편집 엔진, local HTTP API on 127.0.0.1:8794, and 10 MCP tools. See Google     │ │
-│┃ Overview & Architecture 🚀  │  Docs API and BiteFoundry/google.                                                   │ │
-│    Core Components           │                                                                                     │ │
-│      Safety Invariants       │  Core Components                                                                    │ │
-│    Launch Checklist          │                                                                ╭─ g · Go ───────────╮ │
-│                              │  Crate       │ Role                                      │ Stat│ d  Go to Documents │ │
-│                              │  ────────────┼───────────────────────────────────────────┼─────│ o  Go to Outline   │ │
-│                              │  google-core │ OAuth PKCE / ADC / SQLite WAL / MCP       │ Read│ r  Go to Reader    │ │
-│                              │  gdocs-core  │ Multi-tab parser, UTF-16 edit, HTTP :8794 │ Read│ c  Go to Comments  │ │
-│                              │  gdocs-cli   │ Thin binary + --demo TUI                  │ Read│ g  Jump to top     │ │
-│                              │                                                                │ [Esc] Cancel       │ │
-│                              │  Safety Invariants                                             ╰────────────────────╯ │
-│                              │                                                                                       │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  ▤ gdocs   ◆ Demo                                                  r Refresh   c Comments (2)   Ctrl+T Theme   ? Help
+─ Documents (4) ───────────────    DOC  BiteFoundry Google Docs v0.1 설계서 🚀
+┃ ★ BiteFoundry Google Docs…       Overview & Architecture   회의록 & 결정사항
+  ★ 2026 Q4 Product Roadmap       rev-demo-spec-42 · 4 sections · 860 chars · ~1 min                      ↗ Open [o]
+  On-Call Incident Runbook …      ━━━━━━─────────────────────────────────────────────────────────────────────────────
+  주간 엔지니어링 회의록 (W…      Overview & Architecture 🚀                                                          │
+                                  ──────────────────────────                                                          │
+                                                                                                                      │
+                                  BiteFoundry gdocs v0.1 provides a fast terminal reader, 이모지 🚀 및 한글 UTF-16 안 │
+                                  전 편집 엔진, local HTTP API on 127.0.0.1:8794, and 10 MCP tools. See Google Docs   │
+─ Outline ─────────────────────   API and BiteFoundry/google.                                                         │
+┃ Overview & Architecture 🚀                                                                                          │
+    Core Components               Core Components                                                                     │
+      Safety Invariants                                                                                               │
+    Launch Checklist              Crate       │ Role                                      │ Statu▎ g · Go
+                                  ────────────┼───────────────────────────────────────────┼──────  d  Go to Documents
+                                  google-core │ OAuth PKCE / ADC / SQLite WAL / MCP       │ Ready  o  Go to Outline
+                                  gdocs-core  │ Multi-tab parser, UTF-16 edit, HTTP :8794 │ Ready  r  Go to Reader
+                                  gdocs-cli   │ Thin binary + --demo TUI                  │ Ready  c  Go to Comments
+                                                                                                   g  Jump to top
+                                  Safety Invariants                                                Esc Cancel
+
+                                  • UTF-16 code unit indexing (Hangul=1, Emoji=2)
  demo · theme: editorial-light                   [Alt+M] Mouse:ON  / Search · Ctrl+K Cmd · o Open · c Comments · q Quit

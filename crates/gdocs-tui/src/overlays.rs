@@ -4,16 +4,15 @@
 use bitefoundry_theme::draw_theme_picker_layout;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::symbols::border::ROUNDED;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
 use crate::actions_registry::GDOCS_ACTIONS;
 use crate::chrome::{
-    centered_modal_rect, clear_box_area, render_help_modal as render_shared_help_modal,
-    truncate_width_ascii, HelpModalConfig, ASCII_BORDER_SET,
+    apply_backdrop_scrim, centered_modal_rect, draw_elevated_card,
+    render_help_modal as render_shared_help_modal, truncate_width_ascii, HelpModalConfig,
 };
 use crate::hitmap::{ButtonId, HitTarget};
 use crate::state::{OverlayState, TuiState};
@@ -189,7 +188,7 @@ pub(crate) fn ascii_kit_overlay(buf: &mut Buffer, area: Rect, ascii: bool) {
         let symbol = match cell.symbol() {
             "╭" | "╮" | "╰" | "╯" => "+",
             "─" => "-",
-            "│" | "▏" | "·" => "|",
+            "│" | "▏" | "▎" | "·" => "|",
             "▶" => ">",
             "•" | "▪" | "░" | "█" => "#",
             "↑" => "^",
@@ -210,21 +209,18 @@ fn render_search_modal(
     state: &mut TuiState,
 ) {
     let modal = centered_modal_rect(area, 68, 18);
-    clear_box_area(frame.buffer_mut(), modal);
     state.hitmap.push(modal, HitTarget::OverlayBody(modal));
 
     let p = &state.palette;
     let ascii = state.icons.is_ascii();
-    let surface = p.modal_surface();
-    let title = format!(" Search Documents ({}) ", hits.len());
-    let block = Block::default()
-        .title(Span::styled(title, p.primary_bold()))
-        .borders(Borders::ALL)
-        .border_set(if ascii { ASCII_BORDER_SET } else { ROUNDED })
-        .border_style(p.rule_focused())
-        .style(surface);
-    let inner = block.inner(modal);
-    frame.render_widget(block, modal);
+    let mut fs = p.frame_styles();
+    fs.ascii = ascii;
+    if !ascii {
+        apply_backdrop_scrim(frame.buffer_mut(), area, p.styles.tokens());
+    }
+    let title = format!("Search Documents ({})", hits.len());
+    let inner = draw_elevated_card(frame.buffer_mut(), modal, &title, None, &fs);
+    let surface = fs.elevated;
     if inner.width < 6 || inner.height < 3 {
         return;
     }
@@ -306,20 +302,17 @@ fn render_command_palette_modal(
 ) {
     let commands = GDOCS_ACTIONS.palette_items(state.focus, query);
     let modal = centered_modal_rect(area, 62, 18);
-    clear_box_area(frame.buffer_mut(), modal);
     state.hitmap.push(modal, HitTarget::OverlayBody(modal));
 
     let p = &state.palette;
     let ascii = state.icons.is_ascii();
-    let surface = p.modal_surface();
-    let block = Block::default()
-        .title(Span::styled(" Command Palette ", p.primary_bold()))
-        .borders(Borders::ALL)
-        .border_set(if ascii { ASCII_BORDER_SET } else { ROUNDED })
-        .border_style(p.rule_focused())
-        .style(surface);
-    let inner = block.inner(modal);
-    frame.render_widget(block, modal);
+    let mut fs = p.frame_styles();
+    fs.ascii = ascii;
+    if !ascii {
+        apply_backdrop_scrim(frame.buffer_mut(), area, p.styles.tokens());
+    }
+    let inner = draw_elevated_card(frame.buffer_mut(), modal, "Command Palette", None, &fs);
+    let surface = fs.elevated;
     if inner.width < 6 || inner.height < 3 {
         return;
     }

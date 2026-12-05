@@ -2,27 +2,27 @@
 source: crates/gdocs-tui/tests/tui_snapshots.rs
 expression: buffer_to_text(&buf)
 ---
-╭─ ▤ gdocs  ◆ Demo  ──────── [c Comments (2)] [Ctrl+T Theme] [? Help] ─╮
-│ Doc 1/4 · § Overview & Architecture 🚀                               │
-│   DOC  BiteFoundry Google Docs v0.1 설계서 🚀                        │
-│   Overview & Architecture   회의록 & 결정사항                        │
-│  rev-demo-spec-42 · 4 sections · 860 chars · ~1 min    ↗ Open [o]    │
-│  ━━━━━━───────────────────────────────────────────────────────────   │
-│  Overview & Architecture 🚀                                        │ │
-│  ──────────────────────────                                        │ │
-│                                                                    │ │
-│  BiteFoundry gdocs v0.1 provides a fast terminal reader, 이모지 🚀 │ │
-│  및 한글 UTF-16 안전 편집 엔진, local HTTP API on 127.0.0.1:8794,  │ │
-│  and 10 MCP tools. See Google Docs API and BiteFoundry/google.     │ │
-│                                                                    │ │
-│  Core Components                                                   │ │
-│                                                                    │ │
-│  Crate       │ Role                                      │ Status    │
-│  ────────────┼───────────────────────────────────────────┼───────    │
-│  google-core │ OAuth PKCE / ADC / SQLite WAL / MCP       │ Ready     │
-│  gdocs-core  │ Multi-tab parser, UTF-16 edit, HTTP :8794 │ Ready     │
-│  gdocs-cli   │ Thin binary + --demo TUI                  │ Ready     │
-│                                                                      │
-│  Safety Invariants                                                   │
-╰──────────────────────────────────────────────────────────────────────╯
+  ▤ gdocs   ◆ Demo              c Comments (2)   Ctrl+T Theme   ? Help
+ Doc 1/4 · § Overview & Architecture 🚀
+   DOC  BiteFoundry Google Docs v0.1 설계서 🚀
+   Overview & Architecture   회의록 & 결정사항
+  rev-demo-spec-42 · 4 sections · 860 chars · ~1 min      ↗ Open [o]
+  ━━━━━━─────────────────────────────────────────────────────────────
+  Overview & Architecture 🚀                                          │
+  ──────────────────────────                                          │
+                                                                      │
+  BiteFoundry gdocs v0.1 provides a fast terminal reader, 이모지 🚀   │
+  및 한글 UTF-16 안전 편집 엔진, local HTTP API on 127.0.0.1:8794,    │
+  and 10 MCP tools. See Google Docs API and BiteFoundry/google.       │
+                                                                      │
+  Core Components                                                     │
+                                                                      │
+  Crate       │ Role                                      │ Status    │
+  ────────────┼───────────────────────────────────────────┼───────    │
+  google-core │ OAuth PKCE / ADC / SQLite WAL / MCP       │ Ready
+  gdocs-core  │ Multi-tab parser, UTF-16 edit, HTTP :8794 │ Ready
+  gdocs-cli   │ Thin binary + --demo TUI                  │ Ready
+
+  Safety Invariants
+
  demo · theme: edito…  [Alt+M] Mouse:ON  / Search · Ctrl+K Cmd · q Quit

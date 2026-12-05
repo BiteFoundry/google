@@ -266,6 +266,21 @@ All keybindings are defined in a single `ActionRegistry` (`GDOCS_ACTIONS`) share
 - Cached document snapshots and search indexes are stored in the account's local `cache.db`. If SQLite reports corruption, gdocs keeps the old database as `cache.db.corrupt-<timestamp>` and opens a fresh cache.
 - The HTTP server defaults to a loopback address with Bearer token authentication. Enable `--read-only` to block writes from HTTP or MCP clients.
 
+### Verifying Release Binaries
+
+Download the asset and its matching `SHA256SUMS.txt` from the same GitHub Release. Current releases provide GitHub build-provenance attestations for the archives (`.tar.gz` and `.zip`), the standalone Windows x64 executable `gdocs.exe`, and `SHA256SUMS.txt`. npm packages publish with `--provenance`.
+
+```sh
+# For an archive, replace gdocs.exe with the downloaded archive filename.
+gh attestation verify gdocs.exe --repo BiteFoundry/google
+gh attestation verify SHA256SUMS.txt --repo BiteFoundry/google
+
+# Run in the download directory and confirm the asset filename prints OK.
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
+The Windows executable ships without an Authenticode signature. Verify it before running.
+
 ## BiteFoundry Suite
 
 | Package | Workspace |

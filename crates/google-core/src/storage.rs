@@ -7,7 +7,7 @@ use bitefoundry_sqlite::{
     build_contextual_snippet, build_fts5_query, ensure_fts5_table, escape_like, run_migrations,
     should_use_like_fallback, user_version, ReadConnGuard, SqlitePool,
 };
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{GoogleError, Result};
@@ -15,7 +15,7 @@ use crate::error::{GoogleError, Result};
 pub use bitefoundry_sqlite::{contains_cjk, FtsTokenizer};
 
 /// Current centralized SQLite schema version (`PRAGMA user_version`).
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 const MIGRATION_V1_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS drive_files (
@@ -53,6 +53,19 @@ CREATE TABLE IF NOT EXISTS sheet_tabs (
     synced_at INTEGER NOT NULL,
     PRIMARY KEY (spreadsheet_id, gid)
 );
+"#;
+
+/// v2: stable `drive_fts` rowid per `(resource_id, resource_kind)` so replacements delete by rowid;
+/// existing FTS rows keep their rowids.
+const MIGRATION_V2_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS drive_fts_rowid (
+    resource_id TEXT NOT NULL,
+    resource_kind TEXT NOT NULL,
+    fts_rowid INTEGER PRIMARY KEY,
+    UNIQUE(resource_id, resource_kind)
+);
+INSERT OR IGNORE INTO drive_fts_rowid (resource_id, resource_kind, fts_rowid)
+SELECT resource_id, resource_kind, rowid FROM drive_fts;
 "#;
 
 const DRIVE_FTS_COLUMNS: &[&str] = &[
@@ -155,15 +168,16 @@ impl GoogleStorage {
     fn init_pool(pool: SqlitePool) -> anyhow::Result<Self> {
         let fts_tokenizer = {
             let mut conn = pool.write_conn();
+            let tokenizer = ensure_fts5_table(&conn, "drive_fts", DRIVE_FTS_COLUMNS, None, None)
+                .map_err(GoogleError::from)?;
             run_migrations(
                 &mut conn,
-                &[(SCHEMA_VERSION, |tx| {
-                    tx.execute_batch(MIGRATION_V1_SQL)?;
-                    Ok(())
-                })],
+                &[
+                    (1, |tx| Ok(tx.execute_batch(MIGRATION_V1_SQL)?)),
+                    (2, |tx| Ok(tx.execute_batch(MIGRATION_V2_SQL)?)),
+                ],
             )?;
-            ensure_fts5_table(&conn, "drive_fts", DRIVE_FTS_COLUMNS, None, None)
-                .map_err(GoogleError::from)?
+            tokenizer
         };
         Ok(Self {
             pool,
@@ -208,35 +222,27 @@ impl GoogleStorage {
 
     /// Inserts or updates a row in `drive_files`.
     pub fn upsert_drive_file(&self, file: &CachedDriveFile) -> Result<()> {
-        let conn = self.pool.write_conn();
-        conn.execute(
-            "INSERT INTO drive_files (
-                file_id, name, mime_type, parent_id, modified_time,
-                web_view_link, owners_json, starred, trashed, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-             ON CONFLICT(file_id) DO UPDATE SET
-                name = excluded.name,
-                mime_type = excluded.mime_type,
-                parent_id = excluded.parent_id,
-                modified_time = excluded.modified_time,
-                web_view_link = excluded.web_view_link,
-                owners_json = excluded.owners_json,
-                starred = excluded.starred,
-                trashed = excluded.trashed,
-                updated_at = excluded.updated_at",
-            params![
-                file.file_id,
-                file.name,
-                file.mime_type,
-                file.parent_id,
-                file.modified_time,
-                file.web_view_link,
-                file.owners_json,
-                i64::from(file.starred),
-                i64::from(file.trashed),
-                file.updated_at,
-            ],
-        )?;
+        upsert_drive_file_row(&self.pool.write_conn(), file)?;
+        Ok(())
+    }
+
+    /// Upserts `drive_files` rows in one `BEGIN IMMEDIATE` transaction and indexes each title
+    /// in `drive_fts` as a `document` while no snapshot of it is cached yet.
+    pub fn upsert_drive_files_batch(&mut self, files: &[CachedDriveFile]) -> Result<()> {
+        let mut conn = self.pool.write_conn();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for file in files {
+            upsert_drive_file_row(&tx, file)?;
+            let has_snapshot: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM doc_snapshots WHERE doc_id = ?1 AND tab_id = ?2)",
+                params![file.file_id, ""],
+                |r| r.get(0),
+            )?;
+            if !has_snapshot {
+                replace_fts_row(&tx, &file.file_id, "document", &file.name, "")?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -345,16 +351,7 @@ impl GoogleStorage {
         } else {
             format!("{}#{}", snap.doc_id, snap.tab_id)
         };
-        tx.execute(
-            "DELETE FROM drive_fts WHERE resource_id = ?1 AND resource_kind = 'document'",
-            params![resource_id],
-        )?;
-        tx.execute(
-            "INSERT INTO drive_fts (resource_id, resource_kind, title, body)
-             VALUES (?1, 'document', ?2, ?3)",
-            params![resource_id, snap.title, snap.markdown],
-        )?;
-
+        replace_fts_row(&tx, &resource_id, "document", &snap.title, &snap.markdown)?;
         tx.commit()?;
         Ok(())
     }
@@ -500,15 +497,7 @@ impl GoogleStorage {
     ) -> Result<()> {
         let mut conn = self.pool.write_conn();
         let tx = conn.transaction()?;
-        tx.execute(
-            "DELETE FROM drive_fts WHERE resource_id = ?1 AND resource_kind = ?2",
-            params![resource_id, resource_kind],
-        )?;
-        tx.execute(
-            "INSERT INTO drive_fts (resource_id, resource_kind, title, body)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![resource_id, resource_kind, title, body],
-        )?;
+        replace_fts_row(&tx, resource_id, resource_kind, title, body)?;
         tx.commit()?;
         Ok(())
     }
@@ -517,7 +506,8 @@ impl GoogleStorage {
     pub fn delete_fts_entry(&self, resource_id: &str, resource_kind: &str) -> Result<()> {
         let conn = self.pool.write_conn();
         conn.execute(
-            "DELETE FROM drive_fts WHERE resource_id = ?1 AND resource_kind = ?2",
+            "DELETE FROM drive_fts WHERE rowid = (SELECT fts_rowid FROM drive_fts_rowid
+             WHERE resource_id = ?1 AND resource_kind = ?2)",
             params![resource_id, resource_kind],
         )?;
         Ok(())
@@ -622,6 +612,61 @@ impl GoogleStorage {
         }
         Ok(out)
     }
+}
+
+fn upsert_drive_file_row(conn: &Connection, file: &CachedDriveFile) -> rusqlite::Result<usize> {
+    conn.execute(
+        "INSERT INTO drive_files (
+            file_id, name, mime_type, parent_id, modified_time,
+            web_view_link, owners_json, starred, trashed, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT(file_id) DO UPDATE SET
+            name = excluded.name,
+            mime_type = excluded.mime_type,
+            parent_id = excluded.parent_id,
+            modified_time = excluded.modified_time,
+            web_view_link = excluded.web_view_link,
+            owners_json = excluded.owners_json,
+            starred = excluded.starred,
+            trashed = excluded.trashed,
+            updated_at = excluded.updated_at",
+        params![
+            file.file_id,
+            file.name,
+            file.mime_type,
+            file.parent_id,
+            file.modified_time,
+            file.web_view_link,
+            file.owners_json,
+            i64::from(file.starred),
+            i64::from(file.trashed),
+            file.updated_at,
+        ],
+    )
+}
+
+/// Replaces the `drive_fts` row of `(resource_id, resource_kind)` by its stable rowid.
+fn replace_fts_row(
+    conn: &Connection,
+    resource_id: &str,
+    resource_kind: &str,
+    title: &str,
+    body: &str,
+) -> rusqlite::Result<()> {
+    let rowid: i64 = conn.query_row(
+        "INSERT INTO drive_fts_rowid (resource_id, resource_kind) VALUES (?1, ?2)
+         ON CONFLICT(resource_id, resource_kind) DO UPDATE SET resource_kind = excluded.resource_kind
+         RETURNING fts_rowid",
+        params![resource_id, resource_kind],
+        |r| r.get(0),
+    )?;
+    conn.execute("DELETE FROM drive_fts WHERE rowid = ?1", params![rowid])?;
+    conn.execute(
+        "INSERT INTO drive_fts (rowid, resource_id, resource_kind, title, body)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![rowid, resource_id, resource_kind, title, body],
+    )?;
+    Ok(())
 }
 
 fn has_like_special_chars(s: &str) -> bool {

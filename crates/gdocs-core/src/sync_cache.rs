@@ -128,26 +128,23 @@ fn cache_snapshot(storage: &mut GoogleStorage, entry: SnapshotEntry<'_>) -> Resu
 
 pub(crate) fn cache_doc_summaries(storage: &mut GoogleStorage, docs: &[DocSummary]) -> Result<()> {
     let now = OffsetDateTime::now_utc().unix_timestamp();
-    for doc in docs {
-        let owners_json = serde_json::to_string(&doc.owners).unwrap_or_else(|_| "[]".to_string());
-        storage.upsert_drive_file(&CachedDriveFile {
+    let files: Vec<CachedDriveFile> = docs
+        .iter()
+        .map(|doc| CachedDriveFile {
             file_id: doc.doc_id.clone(),
             name: doc.title.clone(),
             mime_type: doc.mime_type.clone(),
             parent_id: doc.parent_id.clone(),
             modified_time: doc.modified_time.clone(),
             web_view_link: Some(doc.web_view_link.clone()),
-            owners_json,
+            owners_json: serde_json::to_string(&doc.owners).unwrap_or_else(|_| "[]".to_string()),
             starred: doc.starred,
             trashed: false,
             updated_at: now,
-        })?;
-        // Ensure title is searchable via FTS even before full doc content is downloaded.
-        if storage.get_doc_snapshot(&doc.doc_id, "")?.is_none() {
-            storage.upsert_fts_entry(&doc.doc_id, "document", &doc.title, "")?;
-        }
-    }
-    Ok(())
+        })
+        .collect();
+    // Titles stay searchable via FTS even before full doc content is downloaded.
+    storage.upsert_drive_files_batch(&files)
 }
 
 pub(crate) fn split_resource_id(resource_id: &str) -> (String, Option<String>) {

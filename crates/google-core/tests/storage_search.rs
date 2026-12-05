@@ -230,3 +230,113 @@ fn drive_files_multi_tab_doc_snapshots_and_sheet_tabs_crud() {
     storage.upsert_sheet_tab(&tab).unwrap();
     assert_eq!(storage.list_sheet_tabs("sheet-1").unwrap(), vec![tab]);
 }
+
+fn snapshot(doc_id: &str, tab_id: &str, title: &str, markdown: &str) -> CachedDocSnapshot {
+    CachedDocSnapshot {
+        doc_id: doc_id.to_string(),
+        tab_id: tab_id.to_string(),
+        title: title.to_string(),
+        revision_id: "rev-1".to_string(),
+        markdown: markdown.to_string(),
+        sections_json: "[]".to_string(),
+        comments_json: "[]".to_string(),
+        char_count: 0,
+        synced_at: 1_700_000_000,
+    }
+}
+
+#[test]
+fn v1_database_opens_as_v2_and_search_returns_the_same_rows() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("cache.db");
+    let (roadmap_before, korean_before) = {
+        let mut storage = GoogleStorage::open(&db_path).unwrap();
+        storage
+            .upsert_doc_snapshot(&snapshot(
+                "doc-a",
+                "",
+                "Roadmap review",
+                "Quarterly roadmap 일정",
+            ))
+            .unwrap();
+        storage
+            .upsert_doc_snapshot(&snapshot(
+                "doc-a",
+                "t.1",
+                "Roadmap appendix",
+                "roadmap budget",
+            ))
+            .unwrap();
+        storage
+            .upsert_fts_entry("sheet-1", "spreadsheet", "Roadmap sheet", "roadmap numbers")
+            .unwrap();
+        let hits = (
+            storage.search_fts("roadmap", None, 10).unwrap(),
+            storage.search_fts("일정", None, 10).unwrap(),
+        );
+        // Dropping the v2 rowid mapping leaves exactly the v1 layout.
+        storage
+            .pool()
+            .write_conn()
+            .execute_batch("DROP TABLE drive_fts_rowid; PRAGMA user_version = 1;")
+            .unwrap();
+        hits
+    };
+    assert_eq!(roadmap_before.len(), 3);
+    assert_eq!(korean_before.len(), 1);
+
+    let mut storage = GoogleStorage::open(&db_path).unwrap();
+    assert_eq!(storage.schema_version().unwrap(), 2);
+    assert_eq!(
+        storage.search_fts("roadmap", None, 10).unwrap(),
+        roadmap_before
+    );
+    assert_eq!(storage.search_fts("일정", None, 10).unwrap(), korean_before);
+
+    // Rows carried over from v1 are replaced and deleted in place, never duplicated.
+    storage
+        .upsert_fts_entry("sheet-1", "spreadsheet", "Roadmap sheet", "renamed numbers")
+        .unwrap();
+    storage
+        .upsert_doc_snapshot(&snapshot(
+            "doc-a",
+            "",
+            "Roadmap review",
+            "Quarterly roadmap v2",
+        ))
+        .unwrap();
+    assert_eq!(storage.search_fts("roadmap", None, 10).unwrap().len(), 3);
+    storage.delete_fts_entry("sheet-1", "spreadsheet").unwrap();
+    assert_eq!(storage.search_fts("roadmap", None, 10).unwrap().len(), 2);
+}
+
+#[test]
+fn drive_files_batch_indexes_titles_only_for_docs_without_snapshots() {
+    let mut storage = GoogleStorage::open_in_memory().unwrap();
+    storage
+        .upsert_doc_snapshot(&snapshot("doc-1", "", "Synced plan", "full synced body"))
+        .unwrap();
+    let file = |file_id: &str, name: &str| CachedDriveFile {
+        file_id: file_id.to_string(),
+        name: name.to_string(),
+        mime_type: "application/vnd.google-apps.document".to_string(),
+        parent_id: None,
+        modified_time: None,
+        web_view_link: None,
+        owners_json: "[]".to_string(),
+        starred: false,
+        trashed: false,
+        updated_at: 1_700_000_000,
+    };
+    let batch = [file("doc-1", "Synced plan"), file("doc-2", "Listed only")];
+    storage.upsert_drive_files_batch(&batch).unwrap();
+    storage.upsert_drive_files_batch(&batch).unwrap();
+
+    assert_eq!(storage.count_drive_files(false).unwrap(), 2);
+    let body_hits = storage.search_fts("synced body", None, 10).unwrap();
+    assert_eq!(body_hits.len(), 1);
+    assert_eq!(body_hits[0].resource_id, "doc-1");
+    let title_hits = storage.search_fts("Listed", None, 10).unwrap();
+    assert_eq!(title_hits.len(), 1);
+    assert_eq!(title_hits[0].resource_id, "doc-2");
+}

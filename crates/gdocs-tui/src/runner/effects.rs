@@ -192,6 +192,7 @@ async fn handle_workspace_refresh(state: &mut TuiState, service: Option<&GdocsSe
                 .and_then(|d| d.tabs.iter().position(|t| t.tab_id == d.tab_id))
                 .unwrap_or(0);
             state.active_doc = active_doc;
+            state.doc_gen += 1;
             state.comments = comments;
             state.active_section_idx = 0;
             state.outline_scroll = 0;
@@ -199,6 +200,8 @@ async fn handle_workspace_refresh(state: &mut TuiState, service: Option<&GdocsSe
             state.comments_scroll = 0;
             state.clamp_scrolls();
             state.toast = Some(format!("Refreshed {count} docs"));
+            // Bulk cache writes are done; hand idle SQLite page cache back to the OS.
+            let _ = svc.shrink_memory();
         }
         Err(err) => {
             state.toast = Some(format!("Sync failed: {err}"));
@@ -225,6 +228,7 @@ async fn handle_doc_load(
                 .position(|t| t.tab_id == detail.tab_id)
                 .unwrap_or(0);
             state.active_doc = Some(detail);
+            state.doc_gen += 1;
             state.outline_scroll = 0;
             state.comments = svc.list_comments(&doc_id, false).await.unwrap_or_default();
             state.toast = None;

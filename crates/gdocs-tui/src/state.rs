@@ -18,6 +18,7 @@ use gdocs_core::{
 };
 use ratatui::layout::Rect;
 
+use crate::doc_view::{CompiledDoc, DocRenderKey};
 use crate::hitmap::{DividerId, HitMap, ScrollId};
 use crate::palette::{EditorialPalette, THEME_EDITORIAL_AUTO};
 
@@ -216,6 +217,9 @@ pub struct TuiState {
     pub docs: Vec<DocSummary>,
     pub active_doc_idx: usize,
     pub active_doc: Option<DocDetail>,
+    /// Bumped whenever `active_doc` is replaced; keys the reader render cache.
+    pub doc_gen: u64,
+    pub(crate) doc_render_cache: Option<(DocRenderKey, CompiledDoc)>,
     pub active_tab_idx: usize,
     pub comments: Vec<DocComment>,
     pub active_section_idx: usize,
@@ -346,6 +350,8 @@ impl TuiState {
             docs: Vec::new(),
             active_doc_idx: 0,
             active_doc: None,
+            doc_gen: 0,
+            doc_render_cache: None,
             active_tab_idx: 0,
             comments: Vec::new(),
             active_section_idx: 0,
@@ -435,6 +441,7 @@ impl TuiState {
                 .position(|t| t.tab_id == detail.tab_id)
                 .unwrap_or(0);
             self.active_doc = Some(detail);
+            self.doc_gen += 1;
             self.reader_scroll = 0;
             self.outline_scroll = 0;
             self.active_section_idx = 0;

@@ -55,18 +55,28 @@ pub fn handle_mouse_event(state: &mut TuiState, mouse: MouseEvent, now: Instant)
         }
     }
 
-    // 4. Coalesced pointer hover movement.
+    // 4. Coalesced pointer hover movement: repaint only when the hovered target or link changes.
     if matches!(mouse.kind, MouseEventKind::Moved) {
-        let pos_changed = state.hover.set_coords(col, row);
         if matches!(state.overlay, OverlayState::ThemePicker(_)) {
+            state.hover.set_coords(col, row);
             let next_hover = state.theme_picker_layout.row_at(col, row);
-            if next_hover != state.theme_picker_hover {
-                state.theme_picker_hover = next_hover;
-                return dirty();
-            }
+            let changed = next_hover != state.theme_picker_hover;
+            state.theme_picker_hover = next_hover;
+            return ActionOutcome {
+                dirty: changed,
+                ..ActionOutcome::default()
+            };
         }
+        let prev_url = state
+            .link_hits
+            .hovered_url(state.hover.pos)
+            .map(ToOwned::to_owned);
+        let target_changed = state
+            .hover
+            .set_pos_changed_target(Some((col, row)), &state.hitmap);
+        let url_changed = prev_url.as_deref() != state.link_hits.hovered_url(state.hover.pos);
         return ActionOutcome {
-            dirty: pos_changed,
+            dirty: target_changed || url_changed,
             ..ActionOutcome::default()
         };
     }

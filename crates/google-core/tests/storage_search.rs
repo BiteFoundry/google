@@ -180,6 +180,8 @@ fn drive_files_multi_tab_doc_snapshots_and_sheet_tabs_crud() {
         1
     );
     assert_eq!(storage.list_drive_files(None, true, 10).unwrap().len(), 2);
+    assert_eq!(storage.count_drive_files(false).unwrap(), 1);
+    assert_eq!(storage.count_drive_files(true).unwrap(), 2);
 
     // Multi-tab snapshots share doc_id with distinct tab_ids
     let snap_t0 = CachedDocSnapshot {
@@ -215,6 +217,7 @@ fn drive_files_multi_tab_doc_snapshots_and_sheet_tabs_crud() {
         Some(snap_t1)
     );
     assert_eq!(storage.list_doc_snapshots(10).unwrap().len(), 2);
+    assert_eq!(storage.count_doc_snapshots().unwrap(), 2);
 
     let tab = CachedSheetTab {
         spreadsheet_id: "sheet-1".to_string(),

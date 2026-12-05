@@ -391,6 +391,24 @@ impl GoogleStorage {
         Ok(row)
     }
 
+    /// Counts cached `doc_snapshots` rows.
+    pub fn count_doc_snapshots(&self) -> Result<usize> {
+        let conn = self.read_conn()?;
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM doc_snapshots", [], |r| r.get(0))?;
+        Ok(usize::try_from(count).unwrap_or_default())
+    }
+
+    /// Counts cached `drive_files` rows (trashed files only when `include_trashed`).
+    pub fn count_drive_files(&self, include_trashed: bool) -> Result<usize> {
+        let conn = self.read_conn()?;
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM drive_files WHERE (?1 = 1 OR trashed = 0)",
+            params![i64::from(include_trashed)],
+            |r| r.get(0),
+        )?;
+        Ok(usize::try_from(count).unwrap_or_default())
+    }
+
     /// Lists cached `doc_snapshots` ordered by `synced_at` descending.
     pub fn list_doc_snapshots(&self, limit: usize) -> Result<Vec<CachedDocSnapshot>> {
         let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use bitefoundry_tui_chrome::{
     draw_synchronized, event_invalidates_hitmap, install_panic_hook, next_loop_deadline,
-    open_resilient_terminal, EventReader, FramePacer, SafeCursorBackend, TermEventBacklog,
+    open_resilient_stdout, EventReader, FramePacer, SafeCursorBackend, TermEventBacklog,
     TerminalGuard, TerminalOptions, BATCH_EVENT_CAP, BATCH_TIME_CAP, WHICH_KEY_TIMEOUT,
 };
 use gdocs_core::{DocDetail, GdocsService};
@@ -23,7 +23,8 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::event::Event;
 use ratatui::Terminal;
 
-pub(super) type TuiTerminal = Terminal<SafeCursorBackend<CrosstermBackend<io::Stdout>>>;
+pub(super) type TuiTerminal =
+    Terminal<SafeCursorBackend<CrosstermBackend<io::BufWriter<io::Stdout>>>>;
 
 use self::bootstrap::bootstrap_tui_state;
 use self::effects::{dispatch_side_effects, TerminalContext};
@@ -56,7 +57,7 @@ pub async fn run_tui(config: TuiLaunchConfig, service: Option<Arc<GdocsService>>
     install_panic_hook();
 
     let mut guard = TerminalGuard::enter_with_options(TerminalOptions::default())?;
-    let mut terminal = open_resilient_terminal(io::stdout())?;
+    let mut terminal = open_resilient_stdout()?;
     terminal.clear()?;
     let (event_reader, event_rx) = EventReader::spawn_channel()?;
 

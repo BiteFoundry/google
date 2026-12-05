@@ -5,10 +5,28 @@
 
 use std::process::ExitCode;
 
-#[tokio::main]
-async fn main() -> ExitCode {
+use bitefoundry_runtime::cli::{
+    needs_multi_thread_runtime, run_with_adaptive_runtime, try_fast_help_or_version,
+};
+
+fn main() -> ExitCode {
+    let raw_args: Vec<String> = std::env::args_os()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    if let Some(version_line) =
+        try_fast_help_or_version(&raw_args, "gdocs", env!("CARGO_PKG_VERSION"))
+    {
+        println!("{version_line}");
+        return ExitCode::SUCCESS;
+    }
+
     let json = gdocs_cli::args_request_json(std::env::args_os());
-    match gdocs_cli::run().await {
+    let multi_thread = needs_multi_thread_runtime(
+        std::env::args_os(),
+        gdocs_cli::FLAGS_WITH_VALUE,
+        gdocs_cli::MULTI_THREAD_CMDS,
+    );
+    match run_with_adaptive_runtime(multi_thread, gdocs_cli::run) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             if json {

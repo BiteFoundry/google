@@ -644,3 +644,30 @@ fn windows_altgr_symbols_work_in_search_and_command_palette() {
         other => panic!("expected CommandPalette overlay, got {other:?}"),
     }
 }
+
+#[test]
+fn reader_render_cache_recompiles_when_doc_width_or_theme_changes() {
+    let fresh = |prepare: &dyn Fn(&mut TuiState), width: u16| {
+        let mut state = TuiState::new_demo("editorial-light", None);
+        prepare(&mut state);
+        draw_to_buffer(&mut state, width, 30)
+    };
+    let mut state = TuiState::new_demo("editorial-light", None);
+    let first = draw_to_buffer(&mut state, 120, 30);
+
+    state.select_doc(1);
+    let switched = draw_to_buffer(&mut state, 120, 30);
+    assert_ne!(switched, first);
+    assert_eq!(switched, fresh(&|s| s.select_doc(1), 120));
+    assert_eq!(
+        draw_to_buffer(&mut state, 96, 30),
+        fresh(&|s| s.select_doc(1), 96)
+    );
+
+    state.apply_theme_preview("editorial-dark");
+    let dark = |s: &mut TuiState| {
+        s.select_doc(1);
+        s.apply_theme_preview("editorial-dark");
+    };
+    assert_eq!(draw_to_buffer(&mut state, 96, 30), fresh(&dark, 96));
+}

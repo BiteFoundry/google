@@ -1214,7 +1214,6 @@ dependencies = [
  "google-core",
  "serde_json",
  "tempfile",
- "tokio",
 ]
 
 [[package]]

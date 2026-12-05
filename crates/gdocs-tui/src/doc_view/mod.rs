@@ -26,10 +26,14 @@ use markdown::{
 };
 
 /// Rendered editorial document lines plus exact heading line anchors.
-struct CompiledDoc {
+#[derive(Debug, Clone)]
+pub(crate) struct CompiledDoc {
     lines: Vec<RenderedLine>,
     section_line_map: Vec<(usize, usize)>,
 }
+
+/// `(doc_gen, content_w, palette.resolved_id, ascii icons)` a cached [`CompiledDoc`] was built for.
+pub(crate) type DocRenderKey = (u64, u16, String, bool);
 
 /// Renders the center editorial Markdown reader pane, populating `state.link_hits`,
 /// `state.hitmap`, and `state.metrics.section_line_map`.
@@ -97,15 +101,39 @@ pub fn render_doc_view(buf: &mut Buffer, area: Rect, state: &mut TuiState) {
     let body = Rect::new(area.x, body_y, area.width, body_h);
     state.hitmap.push(body, HitTarget::ReaderBody(body));
 
-    let compiled = compile_doc_lines(doc, usize::from(content_w), &state.palette, state.icons);
+    let ascii = state.icons.is_ascii();
+    if state
+        .doc_render_cache
+        .as_ref()
+        .is_some_and(|((g, w, theme, a), _)| {
+            (*g, *w, theme.as_str(), *a)
+                != (
+                    state.doc_gen,
+                    content_w,
+                    state.palette.resolved_id.as_str(),
+                    ascii,
+                )
+        })
+    {
+        state.doc_render_cache = None;
+    }
+    let (_, compiled) = state.doc_render_cache.get_or_insert_with(|| {
+        let key = (
+            state.doc_gen,
+            content_w,
+            state.palette.resolved_id.clone(),
+            ascii,
+        );
+        let compiled = compile_doc_lines(doc, usize::from(content_w), &state.palette, state.icons);
+        (key, compiled)
+    });
     let total_lines = compiled.lines.len();
     let viewport_rows = usize::from(body_h);
     state.metrics.reader_content_len = total_lines;
     state.metrics.reader_viewport_rows = viewport_rows;
-    state.metrics.section_line_map = compiled.section_line_map;
+    state.metrics.section_line_map = compiled.section_line_map.clone();
 
     let max_scroll = total_lines.saturating_sub(viewport_rows);
-    let ascii = state.icons.is_ascii();
     if state.reader_scroll > max_scroll {
         state.reader_scroll = max_scroll;
     }

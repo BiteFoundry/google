@@ -89,6 +89,7 @@ fn bootstrap_demo_state(
             .position(|t| t.tab_id == initial.tab_id)
             .unwrap_or(0);
         demo_state.active_doc = Some(initial);
+        demo_state.doc_gen += 1;
     }
     demo_state
 }

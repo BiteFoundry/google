@@ -409,8 +409,15 @@ pub fn parse_raw_tab(raw_doc: &Value, tab_selector: Option<&str>) -> Result<Pars
 /// Parses a raw Google Docs v1 JSON payload into a [`DocDetail`], applying optional section
 /// filtering and compact truncation.
 pub fn parse_raw_document(raw_doc: &Value, opts: &ParseOptions) -> Result<DocDetail> {
-    let parsed = parse_raw_tab(raw_doc, opts.tab.as_deref())?;
+    doc_detail_from_parsed_tab(parse_raw_tab(raw_doc, opts.tab.as_deref())?, opts)
+}
 
+/// Builds a [`DocDetail`] from an already-parsed tab, applying optional section filtering and
+/// compact truncation.
+pub(crate) fn doc_detail_from_parsed_tab(
+    parsed: ParsedTab,
+    opts: &ParseOptions,
+) -> Result<DocDetail> {
     let full_markdown = if let Some(section_query) = opts
         .section
         .as_deref()

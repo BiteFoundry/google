@@ -17,7 +17,7 @@ use crate::models::{
     doc_web_view_link, CreateDocResult, DocComment, DocDetail, DocSearchHit, DocSection,
     DocSummary, EditResult, GdocsStatus,
 };
-use crate::parser::{parse_raw_document, parse_raw_tab, ParseOptions};
+use crate::parser::{doc_detail_from_parsed_tab, parse_raw_tab, ParseOptions};
 use crate::public_export::{
     fetch_public_resource_raw, parse_exported_markdown, DEFAULT_DOCS_WEB_BASE_URL,
 };
@@ -194,6 +194,9 @@ impl GdocsService {
                 full_detail.web_view_link = link.clone();
             }
             self.cache_doc_detail(&full_detail)?;
+            if effective_opts.full && effective_opts.section.is_none() {
+                return Ok(full_detail);
+            }
             let mut detail = parse_exported_markdown(
                 &doc_id,
                 effective_opts.tab.as_deref(),
@@ -209,10 +212,8 @@ impl GdocsService {
 
         let raw = self.fetch_raw_document(&doc_id).await?;
         let full_parsed = parse_raw_tab(&raw, effective_opts.tab.as_deref())?;
-        let detail = parse_raw_document(&raw, &effective_opts)?;
-
         self.cache_parsed_tab(&full_parsed)?;
-        Ok(detail)
+        doc_detail_from_parsed_tab(full_parsed, &effective_opts)
     }
 
     /// Lists heading sections with exact UTF-16 spans for a document tab.
@@ -526,8 +527,8 @@ impl GdocsService {
     /// Returns a status snapshot of account state and local SQLite cache counts.
     pub fn status(&self) -> Result<GdocsStatus> {
         let guard = self.lock_storage()?;
-        let cached_docs_count = guard.list_doc_snapshots(10_000)?.len();
-        let cached_files_count = guard.list_drive_files(None, false, 10_000)?.len();
+        let cached_docs_count = guard.count_doc_snapshots()?;
+        let cached_files_count = guard.count_drive_files(false)?;
 
         match &self.backend {
             ServiceBackend::Live { meta, .. } => Ok(GdocsStatus {
@@ -635,6 +636,11 @@ impl GdocsService {
     fn cache_doc_summaries(&self, docs: &[DocSummary]) -> Result<()> {
         let mut guard = self.lock_storage()?;
         cache_doc_summaries(&mut guard, docs)
+    }
+
+    /// Releases idle SQLite page-cache memory (`PRAGMA optimize` + `shrink_memory`).
+    pub fn shrink_memory(&self) -> Result<()> {
+        self.lock_storage()?.shrink_memory()
     }
 
     fn lock_storage(&self) -> Result<std::sync::MutexGuard<'_, GoogleStorage>> {

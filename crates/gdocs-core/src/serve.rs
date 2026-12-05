@@ -4,6 +4,8 @@
 //! - Constant-time `Authorization: Bearer <token>` comparison.
 //! - Refuses foreign `Host` (DNS rebinding) and foreign `Origin` / `Sec-Fetch-Site: cross-site` with `403`.
 //! - Enforces `--read-only` (`403 Forbidden` on write routes) and graceful `Ctrl+C` / `SIGTERM` shutdown.
+//! - Serves stateless Streamable HTTP MCP on `POST /mcp`; write tools need `--mcp-allow-write` on a
+//!   writable server and account.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -15,14 +17,17 @@ use axum::{
     Json, Router,
 };
 use bitefoundry_serve::{
-    bind_and_serve, harden_router, validate_bind_and_auth, AuthConfig, HardenedServeConfig,
-    RequestGuardConfig, ServeError, ServeOptions as BaseServeOptions, DEFAULT_BIND,
+    bind_and_serve, default_http_mcp_config, harden_router, mcp_router, validate_bind_and_auth,
+    AuthConfig, HardenedServeConfig, RequestGuardConfig, ServeError,
+    ServeOptions as BaseServeOptions, DEFAULT_BIND,
 };
 pub use bitefoundry_serve::{ApiError, ServeAuth};
+use google_core::mcp::{McpServerConfig, DEFAULT_MAX_OUTPUT_CHARS};
 use google_core::{GoogleError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::mcp::{GdocsMcpHandler, SERVER_INSTRUCTIONS};
 use crate::parser::{ParseOptions, DEFAULT_COMPACT_CHARS};
 use crate::sync::GdocsService;
 
@@ -46,6 +51,10 @@ pub struct ServeOptions {
     pub read_only: bool,
     /// Exact allowed browser `Origin` headers (`scheme://host[:port]`).
     pub cors_origins: Vec<String>,
+    /// Expose MCP write tools on `POST /mcp` unless `read_only` or the account is readonly.
+    pub mcp_allow_write: bool,
+    /// Character budget for one `POST /mcp` tool result.
+    pub mcp_max_output_chars: usize,
 }
 
 impl Default for ServeOptions {
@@ -57,6 +66,8 @@ impl Default for ServeOptions {
             allow_keyless: false,
             read_only: false,
             cors_origins: Vec::new(),
+            mcp_allow_write: false,
+            mcp_max_output_chars: DEFAULT_MAX_OUTPUT_CHARS,
         }
     }
 }
@@ -83,6 +94,10 @@ pub struct RouterSecurity {
     pub cors_origins: Vec<String>,
     /// When `true`, write endpoints return `403 Forbidden`.
     pub read_only: bool,
+    /// Expose MCP write tools on `POST /mcp` unless `read_only` or the account is readonly.
+    pub mcp_allow_write: bool,
+    /// Character budget for one `POST /mcp` tool result.
+    pub mcp_max_output_chars: usize,
 }
 
 impl Default for RouterSecurity {
@@ -91,6 +106,8 @@ impl Default for RouterSecurity {
             loopback_bind: true,
             cors_origins: Vec::new(),
             read_only: false,
+            mcp_allow_write: false,
+            mcp_max_output_chars: DEFAULT_MAX_OUTPUT_CHARS,
         }
     }
 }
@@ -190,7 +207,7 @@ struct SearchQuery {
 }
 
 #[derive(Debug, Deserialize)]
-struct AppendBody {
+struct MarkdownBody {
     markdown: String,
     #[serde(default)]
     tab: Option<String>,
@@ -200,18 +217,36 @@ struct AppendBody {
     dry_run: bool,
 }
 
-fn build_app_router(service: Arc<GdocsService>, read_only: bool) -> Router {
+/// `POST /mcp` policy: write tools only with `--mcp-allow-write` on a writable server and account.
+fn http_mcp_config(
+    service: &GdocsService,
+    read_only: bool,
+    allow_write: bool,
+    max_output_chars: usize,
+) -> McpServerConfig {
+    default_http_mcp_config("gdocs", env!("CARGO_PKG_VERSION"))
+        .with_instructions(SERVER_INSTRUCTIONS)
+        .with_read_only(read_only || service.is_readonly() || !allow_write)
+        .with_max_output_chars(max_output_chars)
+}
+
+fn build_app_router(service: Arc<GdocsService>, read_only: bool, mcp: McpServerConfig) -> Router {
+    let mcp = mcp_router(mcp, Arc::new(GdocsMcpHandler::new(Arc::clone(&service))));
     let state = Arc::new(ServerState { service, read_only });
     Router::new()
         .route("/health", get(handle_health))
         .route("/api/v1/docs", get(handle_list_docs))
-        .route("/api/v1/docs/{id}", get(handle_get_doc))
+        .route(
+            "/api/v1/docs/{id}",
+            get(handle_get_doc).put(handle_replace_doc),
+        )
         .route("/api/v1/docs/{id}/sections", get(handle_list_sections))
         .route("/api/v1/docs/{id}/comments", get(handle_list_comments))
         .route("/api/v1/docs/{id}/append", post(handle_append_doc))
         .route("/api/v1/search", get(handle_search))
         .fallback(handle_not_found)
         .with_state(state)
+        .merge(mcp)
 }
 
 /// Builds the `axum::Router` with default loopback security.
@@ -220,9 +255,8 @@ pub fn build_router(service: Arc<GdocsService>, token: Option<String>, read_only
         service,
         token,
         RouterSecurity {
-            loopback_bind: true,
-            cors_origins: Vec::new(),
             read_only,
+            ..RouterSecurity::default()
         },
     )
 }
@@ -245,18 +279,36 @@ pub fn build_router_with(
         ),
         AuthConfig::new(auth),
     );
-    harden_router(build_app_router(service, security.read_only), &config)
+    let mcp = http_mcp_config(
+        &service,
+        security.read_only,
+        security.mcp_allow_write,
+        security.mcp_max_output_chars,
+    );
+    harden_router(build_app_router(service, security.read_only, mcp), &config)
 }
 
 /// Starts the `gdocs serve` HTTP server and blocks until graceful shutdown.
 pub async fn run_server(service: Arc<GdocsService>, opts: ServeOptions) -> Result<()> {
     let base_opts = opts.to_base_options();
-    let router = build_app_router(service, opts.read_only);
+    let mcp = http_mcp_config(
+        &service,
+        opts.read_only,
+        opts.mcp_allow_write,
+        opts.mcp_max_output_chars,
+    );
+    let mcp_mode = match (mcp.read_only, opts.mcp_allow_write) {
+        (false, _) => "write tools enabled",
+        (true, false) => "read-only; pass --mcp-allow-write for write tools",
+        (true, true) => "read-only",
+    };
+    let router = build_app_router(service, opts.read_only, mcp);
     let bound = bind_and_serve(router, &base_opts)
         .await
         .map_err(map_serve_error)?;
     let addr = bound.local_addr();
     println!("gdocs HTTP API listening on http://{addr}");
+    println!("gdocs MCP endpoint: POST http://{addr}/mcp ({mcp_mode})");
     match bound.auth() {
         ServeAuth::GeneratedToken(secret) => {
             eprintln!("gdocs serve: generated session Bearer token:");
@@ -361,13 +413,9 @@ async fn handle_search(
 async fn handle_append_doc(
     State(state): State<Arc<ServerState>>,
     Path(id): Path<String>,
-    Json(body): Json<AppendBody>,
+    Json(body): Json<MarkdownBody>,
 ) -> std::result::Result<Json<serde_json::Value>, ApiError> {
-    if state.read_only || state.service.is_readonly() {
-        return Err(ApiError::forbidden(
-            "write endpoint blocked because server is running in --read-only mode",
-        ));
-    }
+    ensure_writable(&state)?;
     let res = state
         .service
         .append_doc_markdown(
@@ -380,6 +428,35 @@ async fn handle_append_doc(
         .await
         .map_err(google_error_to_api)?;
     Ok(Json(json!(res)))
+}
+
+async fn handle_replace_doc(
+    State(state): State<Arc<ServerState>>,
+    Path(id): Path<String>,
+    Json(body): Json<MarkdownBody>,
+) -> std::result::Result<Json<serde_json::Value>, ApiError> {
+    ensure_writable(&state)?;
+    let res = state
+        .service
+        .replace_doc_markdown(
+            &id,
+            body.tab.as_deref(),
+            &body.markdown,
+            body.prev_revision_id.as_deref(),
+            body.dry_run,
+        )
+        .await
+        .map_err(google_error_to_api)?;
+    Ok(Json(json!(res)))
+}
+
+fn ensure_writable(state: &ServerState) -> std::result::Result<(), ApiError> {
+    if state.read_only || state.service.is_readonly() {
+        return Err(ApiError::forbidden(
+            "write endpoint blocked because server is running in --read-only mode",
+        ));
+    }
+    Ok(())
 }
 
 async fn handle_not_found() -> ApiError {

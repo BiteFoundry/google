@@ -47,7 +47,7 @@ flowchart LR
         TUI["Editorial TUI<br/>(Ratatui 0.30 + DEC 2026)"]
         CLI["Scriptable CLI<br/>(--json / -p / --pager)"]
         HTTP["Local HTTP JSON API<br/>(127.0.0.1:8794)"]
-        MCP["MCP Server<br/>(JSON-RPC 2.0 stdio, 10 tools)"]
+        MCP["MCP Server<br/>(JSON-RPC 2.0 stdio + HTTP POST /mcp, 11 tools)"]
     end
 
     KR --> API

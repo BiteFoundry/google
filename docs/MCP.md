@@ -1,6 +1,6 @@
 # `gdocs` MCP Server Reference
 
-`gdocs mcp` runs a local JSON-RPC 2.0 [Model Context Protocol](https://modelcontextprotocol.io/) server over `stdio` (protocol version `2024-11-05`) exposing **10 typed Google Docs tools** (6 read tools + 4 UTF-16 safe write tools).
+`gdocs mcp` runs a local JSON-RPC 2.0 [Model Context Protocol](https://modelcontextprotocol.io/) server over `stdio` (protocol version `2024-11-05`) exposing **11 typed Google Docs tools** (6 read tools + 5 UTF-16 safe write tools). `gdocs serve` serves the same tools over stateless Streamable HTTP on `POST /mcp`.
 
 ## Quick Setup
 
@@ -47,11 +47,21 @@ gdocs --demo mcp
 docker run -i --rm ghcr.io/bitefoundry/gdocs:latest mcp --read-only
 ```
 
+### HTTP MCP (`POST /mcp`)
+
+`gdocs serve` mounts the tools on `POST /mcp` behind the same Bearer token, `Host`, and `Origin` checks as the REST API. Write tools are hidden and rejected unless you pass `--mcp-allow-write`; `--read-only` or a read-only account profile keeps them blocked even then. REST write routes keep their own rule and return `403` only under `--read-only` or a read-only account.
+
+```bash
+gdocs serve --token "$GDOCS_TOKEN" --mcp-allow-write [--mcp-max-output-chars 32000]
+curl -H "Authorization: Bearer $GDOCS_TOKEN" -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "http://127.0.0.1:8794/mcp"
+```
+
 ### Server Flags
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `--read-only` | `false` | Block all 4 write tools (`create_doc`, `append_doc_markdown`, `replace_doc_section`, `replace_doc_text`) with `isError: true`. |
+| `--read-only` | `false` | Block all 5 write tools (`create_doc`, `append_doc_markdown`, `replace_doc_section`, `replace_doc_text`, `replace_doc_markdown`) with `isError: true`. |
 | `--max-output-chars <N>` | `32000` | Maximum characters returned in a single tool response before clean UTF-8 boundary truncation. |
 | `--account <NAME>` | active | Global flag selecting a configured account profile from `config.toml`. |
 | `--public` | `false` | Global flag forcing zero-login public export mode. |
@@ -59,7 +69,7 @@ docker run -i --rm ghcr.io/bitefoundry/gdocs:latest mcp --read-only
 
 ---
 
-## Tool Catalog (10 Tools)
+## Tool Catalog (11 Tools)
 
 | Tool | Kind | Required Parameters | Purpose |
 | :--- | :--- | :--- | :--- |
@@ -73,6 +83,7 @@ docker run -i --rm ghcr.io/bitefoundry/gdocs:latest mcp --read-only
 | `append_doc_markdown` | Write | `doc`, `markdown` | Safely append Markdown to the end of a tab with UTF-16 indexing, optimistic revision lock, and optional `dry_run` diff. |
 | `replace_doc_section` | Write | `doc`, `heading`, `markdown` | Replace the body of a uniquely matched heading section (`match_count == 1`) with UTF-16 safety, optimistic lock, and optional `dry_run` diff. |
 | `replace_doc_text` | Write | `doc`, `find`, `replace` | Replace a single exact plain-text occurrence (`match_count == 1` strictly enforced) with UTF-16 safety and optional `dry_run` diff. |
+| `replace_doc_markdown` | Write | `doc`, `markdown` | Replace the whole Markdown body of a tab with UTF-16 safety, optimistic lock, and optional `dry_run` diff. |
 
 ---
 
@@ -110,7 +121,7 @@ docker run -i --rm ghcr.io/bitefoundry/gdocs:latest mcp --read-only
 #### `gdocs_status`
 - Takes no parameters. Returns `{ account, auth_mode, email, readonly, demo_mode, granted_scopes, cached_docs_count, cached_snapshots_count }`.
 
-### Write Tools (4)
+### Write Tools (5)
 
 All write tools enforce three safety invariants:
 1. **UTF-16 index accuracy**: Offsets count UTF-16 code units (Hangul = 1, supplementary emoji = 2) and never delete Google Docs' protected trailing segment newline (`body_end_utf16 - 1`).
@@ -141,6 +152,13 @@ All write tools enforce three safety invariants:
 - **`doc`** (`string`, required): Google Docs URL or raw document ID.
 - **`find`** (`string`, required): Exact plain text to locate (`match_count == 1` strictly enforced).
 - **`replace`** (`string`, required): Replacement plain text (may be empty string to delete).
+- **`tab`** (`string`, optional): `tabId` or tab title.
+- **`prev_revision_id`** (`string`, optional): Optimistic lock `revisionId`.
+- **`dry_run`** (`boolean`, default `false`): Preview diff and `batchUpdate` requests without mutating.
+
+#### `replace_doc_markdown`
+- **`doc`** (`string`, required): Google Docs URL or raw document ID.
+- **`markdown`** (`string`, required): Markdown that becomes the entire tab body.
 - **`tab`** (`string`, optional): `tabId` or tab title.
 - **`prev_revision_id`** (`string`, optional): Optimistic lock `revisionId`.
 - **`dry_run`** (`boolean`, default `false`): Preview diff and `batchUpdate` requests without mutating.

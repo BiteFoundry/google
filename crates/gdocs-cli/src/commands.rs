@@ -1,10 +1,10 @@
 //! Document, search, comment, server, MCP, and updater CLI command implementations.
 
-use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use bitefoundry_runtime::cli::{read_required_text_input, read_text_input};
 use bitefoundry_runtime::updater::{
     check_or_apply_update_with_client, cleanup_stale_old_binary, UpdaterConfig,
 };
@@ -95,8 +95,11 @@ pub enum CommentsCommand {
     Add {
         /// Google Docs URL or raw document ID.
         doc: String,
-        /// Comment body text.
-        body: String,
+        /// Comment body text (or pass --body-file).
+        body: Option<String>,
+        /// Read the comment body from a file (`-` reads stdin).
+        #[arg(long)]
+        body_file: Option<PathBuf>,
         /// Optional quoted document text to anchor the comment.
         #[arg(long)]
         quote: Option<String>,
@@ -113,7 +116,7 @@ pub struct CreateArgs {
     /// Optional inline Markdown to populate after creation.
     #[arg(long)]
     pub markdown: Option<String>,
-    /// Optional path to a Markdown file to populate after creation.
+    /// Optional path to a Markdown file to populate after creation (`-` reads stdin).
     #[arg(long)]
     pub file: Option<PathBuf>,
 }
@@ -125,7 +128,7 @@ pub struct AppendArgs {
     /// Inline Markdown to append.
     #[arg(long)]
     pub markdown: Option<String>,
-    /// Path to a Markdown file to append.
+    /// Path to a Markdown file to append (`-` reads stdin).
     #[arg(long)]
     pub file: Option<PathBuf>,
     /// Optional tabId or tab title.
@@ -146,18 +149,27 @@ pub struct EditArgs {
     /// Heading title for section replacement (case-insensitive exact match).
     #[arg(long)]
     pub section: Option<String>,
-    /// Replacement Markdown body when using --section.
+    /// Replace the whole tab body with --markdown/--file (cannot be mixed with other modes).
+    #[arg(long, conflicts_with_all = ["section", "find", "find_file", "replace", "replace_file"])]
+    pub replace_all: bool,
+    /// Replacement Markdown body when using --section or --replace-all.
     #[arg(long)]
     pub markdown: Option<String>,
-    /// Path to a Markdown file when using --section.
+    /// Path to a Markdown file when using --section or --replace-all (`-` reads stdin).
     #[arg(long)]
     pub file: Option<PathBuf>,
     /// Exact plain text to find (must match exactly once).
     #[arg(long)]
     pub find: Option<String>,
+    /// Read the text to find from a file (`-` reads stdin).
+    #[arg(long)]
+    pub find_file: Option<PathBuf>,
     /// Replacement plain text when using --find.
     #[arg(long)]
     pub replace: Option<String>,
+    /// Read the replacement text from a file (`-` reads stdin).
+    #[arg(long)]
+    pub replace_file: Option<PathBuf>,
     /// Optional tabId or tab title.
     #[arg(long)]
     pub tab: Option<String>,
@@ -189,6 +201,12 @@ pub struct ServeArgs {
     /// Block write endpoints with HTTP 403.
     #[arg(long)]
     pub read_only: bool,
+    /// Expose MCP write tools on POST /mcp (still blocked by --read-only or a readonly account).
+    #[arg(long)]
+    pub mcp_allow_write: bool,
+    /// Maximum characters in a single POST /mcp tool output.
+    #[arg(long, default_value_t = DEFAULT_MAX_OUTPUT_CHARS)]
+    pub mcp_max_output_chars: usize,
 }
 
 #[derive(Debug, Args)]
@@ -341,7 +359,14 @@ pub async fn run_comments(ctx: &GlobalContext, cmd: CommentsCommand) -> Result<(
                 }
             }
         }
-        CommentsCommand::Add { doc, body, quote } => {
+        CommentsCommand::Add {
+            doc,
+            body,
+            body_file,
+            quote,
+        } => {
+            let body =
+                read_required_text_input(body.as_deref(), body_file.as_deref(), "comment body")?;
             let created = service.add_comment(&doc, &body, quote.as_deref()).await?;
             if ctx.json {
                 return print_json(&json!(created));
@@ -353,7 +378,7 @@ pub async fn run_comments(ctx: &GlobalContext, cmd: CommentsCommand) -> Result<(
 }
 
 pub async fn run_create(ctx: &GlobalContext, args: CreateArgs) -> Result<()> {
-    let markdown = read_inline_or_file(args.markdown, args.file)?;
+    let markdown = read_text_input(args.markdown.as_deref(), args.file.as_deref())?;
     let service = build_service(ctx, false)?;
     let created = service
         .create_doc(&args.title, args.parent.as_deref(), markdown.as_deref())
@@ -367,9 +392,10 @@ pub async fn run_create(ctx: &GlobalContext, args: CreateArgs) -> Result<()> {
 }
 
 pub async fn run_append(ctx: &GlobalContext, args: AppendArgs) -> Result<()> {
-    let markdown = read_inline_or_file(args.markdown, args.file)?.ok_or_else(|| {
-        GoogleError::InvalidInput("Pass --markdown <TEXT> or --file <PATH>".into())
-    })?;
+    let markdown =
+        read_text_input(args.markdown.as_deref(), args.file.as_deref())?.ok_or_else(|| {
+            GoogleError::InvalidInput("Pass --markdown <TEXT> or --file <PATH>".into())
+        })?;
     let service = build_service(ctx, false)?;
     let res = service
         .append_doc_markdown(
@@ -384,45 +410,53 @@ pub async fn run_append(ctx: &GlobalContext, args: AppendArgs) -> Result<()> {
 }
 
 pub async fn run_edit(ctx: &GlobalContext, args: EditArgs) -> Result<()> {
-    let service = build_service(ctx, false)?;
-    let res = if let Some(section) = args.section.as_deref() {
-        let md = read_inline_or_file(args.markdown, args.file)?.ok_or_else(|| {
-            GoogleError::InvalidInput(
-                "--section requires --markdown <TEXT> or --file <PATH>".into(),
-            )
-        })?;
-        service
-            .replace_doc_section(
-                &args.doc,
-                args.tab.as_deref(),
-                section,
-                &md,
-                args.prev_revision_id.as_deref(),
-                args.dry_run,
-            )
-            .await?
-    } else if let Some(find) = args.find.as_deref() {
-        let replace = args
-            .replace
-            .as_deref()
-            .ok_or_else(|| GoogleError::InvalidInput("--find requires --replace <TEXT>".into()))?;
-        service
-            .replace_doc_text(
-                &args.doc,
-                args.tab.as_deref(),
-                find,
-                replace,
-                args.prev_revision_id.as_deref(),
-                args.dry_run,
-            )
-            .await?
-    } else {
+    let (tab, rev) = (args.tab.as_deref(), args.prev_revision_id.as_deref());
+    if args.replace_all || args.section.is_some() {
+        let mode = if args.replace_all {
+            "--replace-all"
+        } else {
+            "--section"
+        };
+        let md =
+            read_text_input(args.markdown.as_deref(), args.file.as_deref())?.ok_or_else(|| {
+                GoogleError::InvalidInput(format!(
+                    "{mode} requires --markdown <TEXT> or --file <PATH>"
+                ))
+            })?;
+        let service = build_service(ctx, false)?;
+        let res = match args.section.as_deref() {
+            Some(section) => {
+                service
+                    .replace_doc_section(&args.doc, tab, section, &md, rev, args.dry_run)
+                    .await?
+            }
+            None => {
+                service
+                    .replace_doc_markdown(&args.doc, tab, &md, rev, args.dry_run)
+                    .await?
+            }
+        };
+        return print_edit_result(ctx.json, &res);
+    }
+    if is_stdin(args.find_file.as_deref()) && is_stdin(args.replace_file.as_deref()) {
         return Err(GoogleError::InvalidInput(
-            "Specify either `--section <HEADING> --markdown <MD>` or `--find <OLD> --replace <NEW>`"
+            "--find-file and --replace-file cannot both read stdin (`-`)".into(),
+        )
+        .into());
+    }
+    let Some(find) = read_text_input(args.find.as_deref(), args.find_file.as_deref())? else {
+        return Err(GoogleError::InvalidInput(
+            "Specify `--section <HEADING> --markdown <MD>`, `--find <OLD> --replace <NEW>`, or `--replace-all --markdown <MD>`"
                 .into(),
         )
         .into());
     };
+    let replace = read_text_input(args.replace.as_deref(), args.replace_file.as_deref())?
+        .ok_or_else(|| GoogleError::InvalidInput("--find requires --replace <TEXT>".into()))?;
+    let service = build_service(ctx, false)?;
+    let res = service
+        .replace_doc_text(&args.doc, tab, &find, &replace, rev, args.dry_run)
+        .await?;
     print_edit_result(ctx.json, &res)
 }
 
@@ -438,6 +472,8 @@ pub async fn run_serve(ctx: &GlobalContext, args: ServeArgs) -> Result<()> {
             allow_keyless: args.allow_keyless,
             read_only,
             cors_origins: args.cors_origin,
+            mcp_allow_write: args.mcp_allow_write,
+            mcp_max_output_chars: args.mcp_max_output_chars,
         },
     )
     .await?;
@@ -495,20 +531,8 @@ pub async fn run_update(ctx: &GlobalContext, args: UpdateArgs) -> Result<()> {
     Ok(())
 }
 
-fn read_inline_or_file(inline: Option<String>, file: Option<PathBuf>) -> Result<Option<String>> {
-    match (inline, file) {
-        (Some(_), Some(_)) => Err(GoogleError::InvalidInput(
-            "Pass either --markdown or --file, not both".into(),
-        )
-        .into()),
-        (Some(text), None) => Ok(Some(text)),
-        (None, Some(path)) => {
-            let content = fs::read_to_string(&path)
-                .with_context(|| format!("failed to read Markdown file {}", path.display()))?;
-            Ok(Some(content))
-        }
-        (None, None) => Ok(None),
-    }
+fn is_stdin(path: Option<&Path>) -> bool {
+    path.is_some_and(|path| path.as_os_str() == "-")
 }
 
 fn print_edit_result(as_json: bool, res: &gdocs_core::EditResult) -> Result<()> {

@@ -674,6 +674,20 @@ async fn mock_google_api_e2e_read_list_comments_and_edits() {
     assert!(replaced.applied);
     assert_eq!(state.batch_calls.load(Ordering::SeqCst), 2);
 
+    // 5b. Whole-body replace (MCP, HTTP PUT, CLI --replace-all) keeps native writeControl.
+    let whole = svc
+        .replace_doc_markdown(MOCK_DOC_ID, None, "# Fresh\nBody", None, false)
+        .await
+        .unwrap();
+    assert!(whole.applied);
+    let last_body = state.last_batch_body.lock().unwrap().clone().unwrap();
+    assert_eq!(last_body["writeControl"]["requiredRevisionId"], "rev-100");
+    let stale = svc
+        .replace_doc_markdown(MOCK_DOC_ID, None, "# Fresh", Some("rev-stale"), false)
+        .await
+        .unwrap_err();
+    assert!(matches!(stale, GoogleError::RevisionConflict { .. }));
+
     // 6. Stale prev_revision_id triggers HTTP 412 -> GoogleError::RevisionConflict
     let conflict = svc
         .replace_doc_text(MOCK_DOC_ID, None, "Alpha", "Beta", Some("rev-stale"), false)

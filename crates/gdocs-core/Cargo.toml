@@ -9,7 +9,7 @@ description = "UI-agnostic Google Docs core engine: API, multi-tab Markdown pars
 [dependencies]
 axum.workspace = true
 bitefoundry-runtime.workspace = true
-bitefoundry-serve.workspace = true
+bitefoundry-serve = { workspace = true, features = ["mcp"] }
 google-core = { path = "../google-core" }
 percent-encoding.workspace = true
 reqwest.workspace = true

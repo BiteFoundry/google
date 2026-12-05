@@ -21,8 +21,8 @@
 | :--- | :--- |
 | **Zero-Login Shared Links & 4-Mode Auth** | Open any public Google Doc (`docs.google.com/document/d/...`) **or public Google Drive text/Markdown file** (`drive.google.com/file/d/...`) immediately with **`gdocs "<SHARED_URL>"`** (TUI, CLI Markdown/JSON, and MCP — zero login required, with automatic macOS Hangul NFD→NFC normalization!), or sign in via **OAuth JSON auto-discovery** (`--oauth-file auto` / `<client_secret.json>`), **BYO OAuth 2.0 PKCE** (`--oauth`), **Read-Only scopes** (`--readonly`), **gcloud ADC** (`--adc`), or **Service Account JSON** (`--service-account`). Tokens live in the OS keyring with `0600` fallback; corporate root CAs are supported via `--ca-cert`. |
 | **Google Docs Native Editorial TUI** | Borderless RTT-style layout paired with **Google Docs signature blue DNA** (`#1A73E8` / `#669DF6`), tinted document type chips (`DOC` / `TXT` / `MD`), two-tone reader header, semantic Markdown & plain-text highlighting (auto-outline for `====` banner `.txt` files, `Key: Value` labels, clickable bare URLs), **pre-raw-mode OSC 11 terminal brightness auto-detection** (`editorial-auto`, `editorial-light`, `editorial-dark`, and **16 live-preview presets** via `Ctrl+T`), full desktop mouse parity (**drag text selection + OSC 52 / clipboard copy**, **`Alt+M`** capture toggle, 450ms multi-click, draggable pane dividers, scrollbar thumb dragging, inline clickable links), and **Korean 2-beolsik IME** command-key normalization (`ㅂ→q`, `ㅊ→c`, `ㄱ→r`, `ㅐ→o`). |
-| **UTF-16 Safe Editing Engine** | Reads multi-tab Google Docs as clean Markdown (compact by default at 8,000 chars) and performs surgical section replacement (`--section`), unique plain-text find/replace (`--find`/`--replace`, strictly enforcing `match_count == 1`), and appends using exact UTF-16 code-unit offsets, optimistic `revisionId` locks, and `--dry-run` unified diffs. |
-| **4-in-1 Agent & Local Interface** | Offline **SQLite WAL + FTS5** cache (with 1–2 char Korean/CJK `LIKE` fallback), scriptable `--json` CLI with direct URL shortcut (`gdocs <url-or-id> -j`), hardened **local HTTP JSON API** (`gdocs serve`, default `127.0.0.1:8794`), and **stdio MCP server** (`gdocs mcp`, **10 typed tools** with `--read-only` guard). |
+| **UTF-16 Safe Editing Engine** | Reads multi-tab Google Docs as clean Markdown (compact by default at 8,000 chars) and performs surgical section replacement (`--section`), unique plain-text find/replace (`--find`/`--replace`, strictly enforcing `match_count == 1`), whole-body replacement (`--replace-all`), and appends using exact UTF-16 code-unit offsets, optimistic `revisionId` locks, and `--dry-run` unified diffs. |
+| **4-in-1 Agent & Local Interface** | Offline **SQLite WAL + FTS5** cache (with 1–2 char Korean/CJK `LIKE` fallback), scriptable `--json` CLI with direct URL shortcut (`gdocs <url-or-id> -j`), hardened **local HTTP JSON API** (`gdocs serve`, default `127.0.0.1:8794`), and **MCP server** (stdio `gdocs mcp` or Streamable HTTP `POST /mcp` on `gdocs serve`, **11 typed tools** with `--read-only` guard). |
 
 ---
 
@@ -86,6 +86,12 @@ gdocs login --adc [--adc-path /path/to/application_default_credentials.json]
 
 # 4. Google Cloud Service Account JSON key
 gdocs login --service-account /path/to/service-account.json
+
+# Add another profile without switching to it, then list / switch / log out
+gdocs --account work login --adc --no-activate
+gdocs accounts list
+gdocs accounts use work
+gdocs accounts logout work   # deletes its stored token & profile; keeps the cache DB and ADC/key files
 ```
 
 Inspect active account and local cache health at any time:
@@ -122,6 +128,7 @@ Every command accepts these global flags (plus `--tui` when passing a direct `DO
 | `login` | Authenticate a Google Workspace account (OAuth PKCE / `--oauth-file`, `--adc`, or `--service-account`). |
 | `whoami` | Show active account profile, scopes, and credential status. |
 | `doctor` | Diagnose configuration, token storage, and SQLite WAL cache health (`--probe` for live check). |
+| `accounts` | List (`accounts list`), switch (`accounts use`), or log out (`accounts logout`) configured account profiles. |
 | `get` | Read a Google Doc as Markdown (compact 8,000-char default, `--full`, `--tab`, `--section`, `-p`). |
 | `sections` | List heading sections (`H1`–`H6`) with exact UTF-16 spans. |
 | `list` | List recent Google Docs from Drive (`--folder`, `--shared-with-me`, `--query`, `--limit`). |
@@ -129,9 +136,9 @@ Every command accepts these global flags (plus `--tui` when passing a direct `DO
 | `comments` | Read (`comments list`) or add (`comments add`) comments on a Google Doc. |
 | `create` | Create a new Google Doc with optional `--parent` folder and `--markdown` / `--file` body. |
 | `append` | Safely append Markdown to a Google Doc (`--tab`, `--prev-revision-id`, `--dry-run`). |
-| `edit` | Safely replace a unique heading section (`--section`) or unique text (`--find`/`--replace`) with `--dry-run`. |
-| `serve` | Start the local HTTP JSON API server (default `127.0.0.1:8794`). |
-| `mcp` | Run the JSON-RPC 2.0 stdio MCP server exposing 10 Google Docs tools. |
+| `edit` | Safely replace a unique heading section (`--section`), unique text (`--find`/`--replace`), or the whole tab body (`--replace-all`) with `--dry-run`. |
+| `serve` | Start the local HTTP JSON API and `POST /mcp` server (default `127.0.0.1:8794`). |
+| `mcp` | Run the JSON-RPC 2.0 stdio MCP server exposing 11 Google Docs tools. |
 | `update` | Check for (`--check`) or apply verified GitHub Release self-updates (`--force`). |
 
 ```bash
@@ -157,15 +164,18 @@ gdocs search "<QUERY>" [--remote] [--limit 20] -j
 # Read and add document comments
 gdocs comments list <DOC_URL_OR_ID> [--unresolved] -j
 gdocs comments add <DOC_URL_OR_ID> "LGTM — ready to ship" [--quote "<ANCHOR_TEXT>"] -j
+gdocs comments add <DOC_URL_OR_ID> --body-file - < review.md   # `-` reads stdin
 
 # Create, append, and surgically edit documents (supports --dry-run & optimistic --prev-revision-id)
 gdocs create "Q4 Architecture RFC" [--parent <FOLDER_ID>] [--markdown "# Overview"] [--file draft.md]
 gdocs append <DOC_URL_OR_ID> --markdown "## Next Steps" [--tab <TAB>] [--dry-run]
 gdocs edit <DOC_URL_OR_ID> --section "Timeline" --file timeline.md [--dry-run]
 gdocs edit <DOC_URL_OR_ID> --find "Draft v1" --replace "Final v1" [--dry-run]
+gdocs edit <DOC_URL_OR_ID> --find-file old.txt --replace-file new.txt [--dry-run]
+cat body.md | gdocs edit <DOC_URL_OR_ID> --replace-all --file - [--prev-revision-id <REV>] [--dry-run]
 
 # Local HTTP JSON API, stdio MCP server, and verified GitHub Release self-updater
-gdocs serve [--bind 127.0.0.1] [--port 8794] [--token "$TOKEN"] [--read-only]
+gdocs serve [--bind 127.0.0.1] [--port 8794] [--token "$TOKEN"] [--read-only] [--mcp-allow-write] [--mcp-max-output-chars 32000]
 gdocs mcp [--read-only] [--max-output-chars 32000]
 gdocs update [--check] [--force]
 ```
@@ -187,9 +197,9 @@ Add `gdocs` to Claude Desktop, Cursor, Windsurf, or any MCP-compatible host:
 }
 ```
 
-Pass `"args": ["mcp", "--read-only"]` to block all write tools with `isError: true`. Successful tool calls return JSON in both `structuredContent` and the text content. See [MCP Reference](https://github.com/BiteFoundry/google/blob/master/docs/MCP.md) for full parameter schemas and safety guarantees.
+Pass `"args": ["mcp", "--read-only"]` to block all write tools with `isError: true`. `gdocs serve` also serves these tools on `POST /mcp` (same Bearer token); its write tools stay hidden until you pass `--mcp-allow-write`, and `--read-only` or a read-only account keeps them blocked. Successful tool calls return JSON in both `structuredContent` and the text content. See [MCP Reference](https://github.com/BiteFoundry/google/blob/master/docs/MCP.md) for full parameter schemas and safety guarantees.
 
-### 10 Built-in MCP Tools
+### 11 Built-in MCP Tools
 
 | Tool | Kind | Purpose |
 | :--- | :--- | :--- |
@@ -203,6 +213,7 @@ Pass `"args": ["mcp", "--read-only"]` to block all write tools with `isError: tr
 | `append_doc_markdown` | Write | Safely append Markdown to a tab with UTF-16 indexing, optional `prev_revision_id` lock, and `dry_run` unified diff. |
 | `replace_doc_section` | Write | Replace the body of a uniquely matched heading section (`match_count == 1`) with optional `dry_run` diff. |
 | `replace_doc_text` | Write | Replace a single exact plain-text occurrence (`match_count == 1` strictly enforced) with optional `dry_run` diff. |
+| `replace_doc_markdown` | Write | Replace the whole Markdown body of a tab with optional `prev_revision_id` lock and `dry_run` diff. |
 
 ---
 
@@ -222,6 +233,11 @@ curl -H "Authorization: Bearer $GDOCS_TOKEN" "http://127.0.0.1:8794/api/v1/searc
 curl -X POST -H "Authorization: Bearer $GDOCS_TOKEN" -H "Content-Type: application/json" \
   -d '{"markdown":"## Summary\nReady.","dry_run":true}' \
   "http://127.0.0.1:8794/api/v1/docs/<DOC_ID>/append"
+curl -X PUT -H "Authorization: Bearer $GDOCS_TOKEN" -H "Content-Type: application/json" \
+  -d '{"markdown":"# Fresh body","prev_revision_id":"<REV>","dry_run":true}' \
+  "http://127.0.0.1:8794/api/v1/docs/<DOC_ID>"
+curl -H "Authorization: Bearer $GDOCS_TOKEN" -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "http://127.0.0.1:8794/mcp"
 ```
 
 ---
@@ -264,7 +280,7 @@ All keybindings are defined in a single `ActionRegistry` (`GDOCS_ACTIONS`) share
 
 - OAuth tokens are stored in the OS keyring, with a local file fallback restricted to mode `0600` on Unix.
 - Cached document snapshots and search indexes are stored in the account's local `cache.db`. If SQLite reports corruption, gdocs keeps the old database as `cache.db.corrupt-<timestamp>` and opens a fresh cache.
-- The HTTP server defaults to a loopback address with Bearer token authentication. Enable `--read-only` to block writes from HTTP or MCP clients.
+- The HTTP server defaults to a loopback address with Bearer token authentication. Enable `--read-only` to block writes from HTTP or MCP clients; `POST /mcp` write tools additionally require `--mcp-allow-write`.
 
 ### Verifying Release Binaries
 

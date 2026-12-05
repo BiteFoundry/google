@@ -1,5 +1,5 @@
 //! Authentication, profile diagnostics, and [`GdocsService`] construction for `gdocs-cli`
-//! (`login`, `whoami`, `doctor`).
+//! (`login`, `whoami`, `doctor`, `accounts`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -36,7 +36,9 @@ pub struct GlobalContext {
     pub no_nerd_fonts: bool,
 }
 
+mod accounts;
 mod login_args;
+pub use accounts::{run_accounts, AccountsCommand};
 pub use login_args::LoginArgs;
 
 #[derive(Debug, Args, Default)]
@@ -48,27 +50,36 @@ pub struct DoctorArgs {
 
 const ADC_QUOTA_HINT: &str = "gcloud auth application-default set-quota-project <PROJECT_ID>";
 
-fn resolve_effective_quota_project(profile: &AccountProfile) -> Option<String> {
+fn resolve_effective_quota_project(
+    profile: &AccountProfile,
+) -> google_core::Result<Option<String>> {
     if let Some(proj) = profile
         .quota_project_id
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        return Some(proj.to_string());
+        return Ok(Some(proj.to_string()));
     }
-    if profile.auth_mode == AuthMode::Adc {
-        let adc_path = profile.adc_path.as_deref().map(PathBuf::from);
-        if let Ok(adc) = load_adc_credentials(adc_path.as_deref()) {
-            return adc
-                .quota_project_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned);
-        }
+    if profile.auth_mode != AuthMode::Adc {
+        return Ok(None);
     }
-    None
+    let adc = load_adc_credentials(profile.adc_path.as_deref().map(Path::new))?;
+    Ok(adc
+        .quota_project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned))
+}
+
+/// Quota project and ADC load error for `whoami` / `doctor`, which report instead of failing.
+fn quota_project_report(profile: Option<&AccountProfile>) -> (Option<String>, Option<String>) {
+    match profile.map(resolve_effective_quota_project) {
+        Some(Ok(project)) => (project, None),
+        Some(Err(err)) => (None, Some(err.to_string())),
+        None => (None, None),
+    }
 }
 
 /// Prints a `serde_json::Value` as pretty JSON.
@@ -157,7 +168,7 @@ fn build_service_inner(
     let account_name = account_name.as_str();
 
     let ca_cert_path = profile.ca_cert_path.as_deref().map(PathBuf::from);
-    let quota_project_id = resolve_effective_quota_project(&profile);
+    let quota_project_id = resolve_effective_quota_project(&profile)?;
     let http_cfg = GoogleHttpConfig {
         ca_cert_path: ca_cert_path.clone(),
         quota_project_id,
@@ -301,8 +312,7 @@ pub async fn run_login(ctx: &GlobalContext, args: LoginArgs) -> Result<()> {
         email: email.clone(),
         granted_scopes: granted_scopes.clone(),
     };
-    config.upsert_account(&account, profile)?;
-    config.active_account = account.clone();
+    register_account(&mut config, &account, profile, !args.no_activate)?;
     config.save(&config_dir)?;
 
     if ctx.json {
@@ -315,6 +325,7 @@ pub async fn run_login(ctx: &GlobalContext, args: LoginArgs) -> Result<()> {
             "quota_project_id": quota_project_id,
             "token_backend": format!("{backend:?}"),
             "granted_scopes": granted_scopes,
+            "active_account": config.active_account,
         }))?;
     } else {
         let qp_suffix = quota_project_id
@@ -327,6 +338,14 @@ pub async fn run_login(ctx: &GlobalContext, args: LoginArgs) -> Result<()> {
             args.readonly,
             granted_scopes.len()
         );
+        if args.no_activate {
+            println!(
+                "Active account unchanged: '{}' (switch with `gdocs accounts use {account}`).",
+                config.active_account
+            );
+        } else {
+            println!("Active account: '{account}'.");
+        }
         if auth_mode == AuthMode::Adc && quota_project_id.is_none() {
             eprintln!(
                 "Hint: ADC has no quota_project_id. If Google APIs return 403, run:\n  {ADC_QUOTA_HINT}"
@@ -361,10 +380,11 @@ pub fn run_whoami(ctx: &GlobalContext) -> Result<()> {
     let config_dir = resolve_config_dir()?;
     let config = GoogleConfig::load(&config_dir)?;
     let (account, profile_opt) = config.resolve_account(ctx.account.as_deref())?;
-    let store = KeyringTokenStore::new(&config_dir);
-    let token = store.load(account).ok().flatten();
+    let token = KeyringTokenStore::new(&config_dir).load(account);
+    let token_error = token.as_ref().err().map(ToString::to_string);
+    let token = token.ok().flatten();
 
-    let quota_project_id = profile_opt.and_then(resolve_effective_quota_project);
+    let (quota_project_id, adc_error) = quota_project_report(profile_opt);
     let payload = json!({
         "account": account,
         "configured": profile_opt.is_some(),
@@ -374,6 +394,8 @@ pub fn run_whoami(ctx: &GlobalContext) -> Result<()> {
         "quota_project_id": quota_project_id,
         "has_token": token.is_some(),
         "token_expired_soon": token.as_ref().map(|t| t.is_expired_soon(60)),
+        "token_error": token_error,
+        "adc_error": adc_error,
         "granted_scopes": profile_opt.map(|p| p.granted_scopes.clone()).unwrap_or_default(),
     });
 
@@ -389,13 +411,19 @@ pub fn run_whoami(ctx: &GlobalContext) -> Result<()> {
             if let Some(email) = &p.email {
                 println!("Email: {email}");
             }
-            if let Some(qp) = resolve_effective_quota_project(p) {
+            if let Some(qp) = &quota_project_id {
                 println!("Quota project: {qp}");
+            }
+            if let Some(err) = &adc_error {
+                println!("ADC credentials error: {err}");
             }
             println!(
                 "Token stored: {}",
                 if token.is_some() { "yes" } else { "no" }
             );
+            if let Some(err) = &token_error {
+                println!("Token read error: {err}");
+            }
             println!("Scopes: {}", p.granted_scopes.len());
         }
         None => {
@@ -413,8 +441,9 @@ pub async fn run_doctor(ctx: &GlobalContext, args: DoctorArgs) -> Result<()> {
     let config = GoogleConfig::load(&config_dir)?;
     let (account, profile_opt) = config.resolve_account(ctx.account.as_deref())?;
     let db_path = account_cache_db_path(&config_dir, account)?;
-    let store = KeyringTokenStore::new(&config_dir);
-    let has_token = store.load(account).ok().flatten().is_some();
+    let token = KeyringTokenStore::new(&config_dir).load(account);
+    let token_error = token.as_ref().err().map(ToString::to_string);
+    let has_token = matches!(token, Ok(Some(_)));
 
     let db_status = db_path.exists().then(|| -> Result<(i64, String)> {
         let pool = bitefoundry_sqlite::SqlitePool::open_readonly(&db_path)?;
@@ -429,7 +458,7 @@ pub async fn run_doctor(ctx: &GlobalContext, args: DoctorArgs) -> Result<()> {
         .then_some("SQLite uses journal_mode=DELETE for safer locking on network filesystems.");
 
     let auth_mode = profile_opt.map(|p| p.auth_mode);
-    let quota_project_id = profile_opt.and_then(resolve_effective_quota_project);
+    let (quota_project_id, adc_error) = quota_project_report(profile_opt);
     let missing_adc_quota_project = auth_mode == Some(AuthMode::Adc) && quota_project_id.is_none();
     let adc_hint = missing_adc_quota_project.then_some(ADC_QUOTA_HINT);
 
@@ -463,6 +492,8 @@ pub async fn run_doctor(ctx: &GlobalContext, args: DoctorArgs) -> Result<()> {
         "quota_project_id": quota_project_id,
         "adc_quota_project_hint": adc_hint,
         "has_token": has_token,
+        "token_error": token_error,
+        "adc_error": adc_error,
         "cache_db_path": db_path.display().to_string(),
         "cache_db_exists": db_path.exists(),
         "db_on_network_fs": db_on_network_fs,
@@ -486,8 +517,14 @@ pub async fn run_doctor(ctx: &GlobalContext, args: DoctorArgs) -> Result<()> {
         profile_opt.is_some(),
         has_token
     );
+    if let Some(err) = &token_error {
+        println!("  Token read error: {err}");
+    }
     if let Some(mode) = auth_mode {
         println!("  Auth mode: {mode}");
+    }
+    if let Some(err) = &adc_error {
+        println!("  ADC credentials error: {err}");
     }
     if let Some(qp) = quota_project_id.as_deref() {
         println!("  Quota project: {qp} (x-goog-user-project)");
@@ -524,6 +561,20 @@ pub async fn run_doctor(ctx: &GlobalContext, args: DoctorArgs) -> Result<()> {
                 println!("  Fix: {ADC_QUOTA_HINT}");
             }
         }
+    }
+    Ok(())
+}
+
+/// Saves `profile` as `account`; `activate` is false for `login --no-activate`.
+fn register_account(
+    config: &mut GoogleConfig,
+    account: &str,
+    profile: AccountProfile,
+    activate: bool,
+) -> Result<()> {
+    config.upsert_account(account, profile)?;
+    if activate {
+        config.active_account = account.to_string();
     }
     Ok(())
 }
@@ -672,6 +723,22 @@ mod tests {
 
         assert!(parse_oauth_client_json("{}").is_err());
         assert!(parse_oauth_client_json("not-json").is_err());
+    }
+
+    #[test]
+    fn login_no_activate_keeps_the_active_account() {
+        let mut config = GoogleConfig {
+            active_account: "work".to_string(),
+            ..GoogleConfig::default()
+        };
+        register_account(&mut config, "home", AccountProfile::default(), false).unwrap();
+        assert_eq!(config.active_account, "work");
+        assert!(config.accounts.contains_key("home"));
+
+        register_account(&mut config, "home", AccountProfile::default(), true).unwrap();
+        assert_eq!(config.active_account, "home");
+        assert!(register_account(&mut config, "CON.txt", AccountProfile::default(), true).is_err());
+        assert_eq!(config.active_account, "home");
     }
 
     #[test]

@@ -50,6 +50,30 @@ impl TokenProvider for RefreshingMockProvider {
     }
 }
 
+struct FailingRefreshProvider;
+
+impl TokenProvider for FailingRefreshProvider {
+    fn current_token(&self) -> BoxFuture<'_, Result<TokenSet>> {
+        Box::pin(async {
+            Ok(TokenSet {
+                access_token: "stale-token".to_string(),
+                refresh_token: Some("refresh".to_string()),
+                expires_at_unix: i64::MAX / 2,
+                granted_scopes: Vec::new(),
+                token_type: "Bearer".to_string(),
+            })
+        })
+    }
+
+    fn refresh_token(&self) -> BoxFuture<'_, Result<TokenSet>> {
+        Box::pin(async {
+            Err(GoogleError::Config(
+                "invalid_grant: Token has been expired or revoked".to_string(),
+            ))
+        })
+    }
+}
+
 async fn spawn_mock(app: Router) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -265,6 +289,41 @@ async fn refreshes_token_once_on_401_and_does_not_loop() {
         .unwrap_err();
     assert!(matches!(err, GoogleError::AuthRequired { .. }));
     assert_eq!(provider.refreshes.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn failed_401_refresh_reports_its_cause() {
+    let app = Router::new().route(
+        "/always401",
+        get(|| async {
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({ "error": { "message": "Invalid Credentials" } })),
+            )
+        }),
+    );
+    let base = spawn_mock(app).await;
+    let client = GoogleHttpClient::new(
+        GoogleHttpConfig {
+            endpoints: GoogleEndpoints::single_base(&base),
+            base_backoff_ms: 5,
+            ..GoogleHttpConfig::default()
+        },
+        Arc::new(FailingRefreshProvider),
+    )
+    .unwrap();
+    let err = client
+        .get_json::<serde_json::Value>(&format!("{base}/always401"))
+        .await
+        .unwrap_err();
+    let GoogleError::AuthRequired { hint, .. } = err else {
+        panic!("expected AuthRequired, got {err:?}");
+    };
+    assert!(hint.contains("Invalid Credentials"), "{hint}");
+    assert!(
+        hint.contains("token refresh failed: ") && hint.contains("invalid_grant"),
+        "{hint}"
+    );
 }
 
 #[tokio::test]

@@ -134,7 +134,9 @@ impl Default for GoogleConfig {
     }
 }
 
-/// Validates an account name against `[a-zA-Z0-9._-]` and rejects path traversal attempts.
+/// Validates an account name against `[a-zA-Z0-9._-]` and rejects path traversal attempts,
+/// Windows device names (`CON`, `nul.txt`) and a trailing dot, which Windows strips from the
+/// account directory name.
 pub fn validate_account_name(account: &str) -> Result<()> {
     if account.is_empty() {
         return Err(GoogleError::InvalidInput(
@@ -157,6 +159,12 @@ pub fn validate_account_name(account: &str) -> Result<()> {
     {
         return Err(GoogleError::InvalidInput(format!(
             "account name '{account}' must match [a-zA-Z0-9._-]"
+        )));
+    }
+    let stem = account.split_once('.').map_or(account, |(stem, _)| stem);
+    if account.ends_with('.') || bitefoundry_runtime::is_windows_reserved_name(stem) {
+        return Err(GoogleError::InvalidInput(format!(
+            "account name '{account}' cannot be used as a folder on Windows (reserved device name or trailing dot)"
         )));
     }
     Ok(())
@@ -270,7 +278,15 @@ mod tests {
 
     #[test]
     fn validates_safe_account_names_and_rejects_path_traversal() {
-        for valid in ["default", "work-1", "alice.smith", "team_alpha_09"] {
+        for valid in [
+            "default",
+            "work-1",
+            "alice.smith",
+            "team_alpha_09",
+            "console",
+            "com10",
+            "aux-team",
+        ] {
             assert!(
                 validate_account_name(valid).is_ok(),
                 "should accept {valid}"
@@ -289,6 +305,12 @@ mod tests {
             "has space",
             "user@example.com",
             "a..b",
+            "CON",
+            "con.txt",
+            "nul",
+            "COM1",
+            "lpt9.backup",
+            "work.",
         ] {
             assert!(
                 validate_account_name(invalid).is_err(),

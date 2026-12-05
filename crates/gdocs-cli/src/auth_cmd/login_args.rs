@@ -38,6 +38,9 @@ pub struct LoginArgs {
     /// Optional corporate root CA PEM bundle path.
     #[arg(long)]
     pub ca_cert: Option<PathBuf>,
+    /// Save the account without making it the active account.
+    #[arg(long)]
+    pub no_activate: bool,
 }
 
 impl LoginArgs {

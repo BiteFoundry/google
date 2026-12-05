@@ -18,8 +18,8 @@ use gdocs_core::{ParseOptions, DEFAULT_COMPACT_CHARS};
 use google_core::GoogleError;
 
 use crate::auth_cmd::{
-    build_service, build_service_or_public, run_doctor, run_login, run_whoami, DoctorArgs,
-    GlobalContext, LoginArgs,
+    build_service, build_service_or_public, run_accounts, run_doctor, run_login, run_whoami,
+    AccountsCommand, DoctorArgs, GlobalContext, LoginArgs,
 };
 use crate::commands::{
     run_append, run_comments, run_create, run_edit, run_get, run_list, run_mcp, run_search,
@@ -105,6 +105,11 @@ pub enum Command {
     Login(LoginArgs),
     /// Show active account profile and credential status.
     Whoami,
+    /// List, switch (`use`), or log out configured account profiles.
+    Accounts {
+        #[command(subcommand)]
+        command: AccountsCommand,
+    },
     /// Diagnose configuration, token storage, and SQLite WAL cache health.
     Doctor(DoctorArgs),
     /// Read a Google Doc as Markdown (compact by default).
@@ -124,11 +129,11 @@ pub enum Command {
     Create(CreateArgs),
     /// Safely append Markdown to a Google Doc (supports --dry-run).
     Append(AppendArgs),
-    /// Safely replace a section or unique text occurrence (supports --dry-run).
+    /// Safely replace a section, unique text, or the whole tab body (supports --dry-run).
     Edit(EditArgs),
     /// Start the local HTTP JSON API server (default 127.0.0.1:8794).
     Serve(ServeArgs),
-    /// Run the JSON-RPC 2.0 stdio MCP server exposing 10 Google Docs tools.
+    /// Run the JSON-RPC 2.0 stdio MCP server exposing 11 Google Docs tools.
     Mcp(McpArgs),
     /// Check for or apply verified GitHub Release self-updates.
     Update(UpdateArgs),
@@ -221,6 +226,7 @@ pub async fn run_cli(cli: Cli) -> Result<()> {
         return match command {
             Command::Login(args) => run_login(&ctx, args).await,
             Command::Whoami => run_whoami(&ctx),
+            Command::Accounts { command } => run_accounts(&ctx, command),
             Command::Doctor(args) => run_doctor(&ctx, args).await,
             Command::Get(args) => run_get(&ctx, args).await,
             Command::Sections(args) => run_sections(&ctx, args).await,

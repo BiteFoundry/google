@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Sync the workspace version from Cargo.toml to all npm/*/package.json manifests
-// (including optionalDependencies of root packages).
+// (including optionalDependencies of root packages) and the MCP Registry server.json
+// (`version` and the OCI `packages[].identifier` tag).
 //
 // Usage:
 //   node scripts/sync-version.mjs           # update files in place
@@ -46,8 +47,10 @@ function writeJson(file, data) {
 
 function collectManifests() {
   const files = [];
-  const rootPkg = path.join(ROOT, 'package.json');
-  if (fs.existsSync(rootPkg)) files.push(rootPkg);
+  for (const name of ['package.json', 'server.json']) {
+    const file = path.join(ROOT, name);
+    if (fs.existsSync(file)) files.push(file);
+  }
 
   const npmDir = path.join(ROOT, 'npm');
   if (fs.existsSync(npmDir)) {
@@ -105,6 +108,12 @@ function main() {
     if (data.optionalDependencies) {
       for (const name of Object.keys(data.optionalDependencies)) {
         data.optionalDependencies[name] = version;
+      }
+    }
+
+    for (const pkg of data.packages ?? []) {
+      if (pkg.registryType === 'oci') {
+        pkg.identifier = pkg.identifier.replace(/:[^:/]+$/, `:${version}`);
       }
     }
 

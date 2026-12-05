@@ -1,5 +1,5 @@
-//! Contract & security tests for the `:8794` local HTTP server (`serve.rs`)
-//! and all 10 `gdocs` MCP tools (`mcp.rs`).
+//! Contract & security tests for the `:8794` local HTTP server (`serve.rs`), its `POST /mcp`
+//! endpoint, and all 11 `gdocs` MCP tools (`mcp.rs`).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -10,8 +10,8 @@ use axum::{
     Json, Router,
 };
 use gdocs_core::{
-    build_router, resolve_serve_auth, AccountMeta, GdocsApiClient, GdocsMcpHandler, GdocsService,
-    ServeAuth, DEMO_DOC_SPEC_ID,
+    build_router, build_router_with, resolve_serve_auth, AccountMeta, GdocsApiClient,
+    GdocsMcpHandler, GdocsService, RouterSecurity, ServeAuth, DEMO_DOC_SPEC_ID,
 };
 use google_core::mcp::{handle_json_line, McpServerConfig};
 use google_core::{
@@ -25,7 +25,10 @@ const LIVE_DOC_ID: &str = "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms";
 
 async fn spawn_gdocs_http(token: Option<&str>, read_only: bool) -> String {
     let svc = Arc::new(GdocsService::new_demo(false).unwrap());
-    let router = build_router(svc, token.map(str::to_string), read_only);
+    spawn_router(build_router(svc, token.map(str::to_string), read_only)).await
+}
+
+async fn spawn_router(router: Router) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -208,6 +211,150 @@ async fn http_server_read_only_blocks_append_with_403() {
     assert_eq!(blocked.status(), 403);
 }
 
+async fn post_mcp(base: &str, token: Option<&str>, body: Value) -> reqwest::Response {
+    let mut request = reqwest::Client::new()
+        .post(format!("{base}/mcp"))
+        .json(&body);
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    request.send().await.unwrap()
+}
+
+fn mcp_tool_call(name: &str, arguments: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": { "name": name, "arguments": arguments }
+    })
+}
+
+#[tokio::test]
+async fn http_mcp_requires_auth_and_combines_read_only_sources() {
+    // (readonly account, serve --read-only, --mcp-allow-write, MCP write tools enabled)
+    let matrix = [
+        (false, false, false, false),
+        (false, false, true, true),
+        (false, true, true, false),
+        (true, false, true, false),
+    ];
+    for (account_readonly, read_only, mcp_allow_write, mcp_writes) in matrix {
+        let case = format!(
+            "account_readonly={account_readonly} read_only={read_only} mcp_allow_write={mcp_allow_write}"
+        );
+        let svc = Arc::new(GdocsService::new_demo(account_readonly).unwrap());
+        let security = RouterSecurity {
+            read_only,
+            mcp_allow_write,
+            ..RouterSecurity::default()
+        };
+        let base = spawn_router(build_router_with(svc, Some("mcp-token".into()), security)).await;
+
+        let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
+        assert_eq!(
+            post_mcp(&base, None, list.clone()).await.status(),
+            401,
+            "{case}"
+        );
+
+        let init: Value = post_mcp(
+            &base,
+            Some("mcp-token"),
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": { "name": "test", "version": "0" }
+                }
+            }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(init["result"]["serverInfo"]["name"], "gdocs", "{case}");
+
+        let tools: Value = post_mcp(&base, Some("mcp-token"), list)
+            .await
+            .json()
+            .await
+            .unwrap();
+        let names: Vec<&str> = tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"get_doc"), "{case}");
+        assert_eq!(
+            names.contains(&"replace_doc_markdown"),
+            mcp_writes,
+            "{case}: {names:?}"
+        );
+
+        let args =
+            json!({ "doc": DEMO_DOC_SPEC_ID, "markdown": "# Replaced body", "dry_run": true });
+        let call: Value = post_mcp(
+            &base,
+            Some("mcp-token"),
+            mcp_tool_call("replace_doc_markdown", args),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(call["result"]["isError"], !mcp_writes, "{case}: {call}");
+
+        // REST keeps its own rule: only --read-only or a readonly account answers 403.
+        let put = reqwest::Client::new()
+            .put(format!("{base}/api/v1/docs/{DEMO_DOC_SPEC_ID}"))
+            .bearer_auth("mcp-token")
+            .json(&json!({ "markdown": "# Replaced body", "dry_run": true }))
+            .send()
+            .await
+            .unwrap();
+        let rest_writable = !read_only && !account_readonly;
+        assert_eq!(
+            put.status(),
+            if rest_writable { 200 } else { 403 },
+            "{case}"
+        );
+        if rest_writable {
+            let put: Value = put.json().await.unwrap();
+            assert_eq!(put["applied"], false, "{case}");
+            assert!(
+                put["dry_run"]["unified_diff"]
+                    .as_str()
+                    .unwrap()
+                    .contains("+# Replaced body"),
+                "{case}: {put}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn http_mcp_applies_max_output_chars() {
+    let svc = Arc::new(GdocsService::new_demo(false).unwrap());
+    let security = RouterSecurity {
+        mcp_max_output_chars: 400,
+        ..RouterSecurity::default()
+    };
+    let base = spawn_router(build_router_with(svc, Some("tok".into()), security)).await;
+    let args = json!({ "doc": DEMO_DOC_SPEC_ID, "full": true });
+    let call: Value = post_mcp(&base, Some("tok"), mcp_tool_call("get_doc", args))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let text = call["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.chars().count() <= 400, "{text}");
+}
+
 async fn spawn_mock_google_for_mcp() -> Arc<GdocsService> {
     let app = Router::new()
         .route(
@@ -328,12 +475,12 @@ async fn call_mcp(
 }
 
 #[tokio::test]
-async fn mcp_registers_all_10_tools_and_executes_read_and_write() {
+async fn mcp_registers_all_11_tools_and_executes_read_and_write() {
     let svc = spawn_mock_google_for_mcp().await;
     let handler = GdocsMcpHandler::new(svc);
     let cfg = McpServerConfig::new("gdocs", "0.1.0");
 
-    // 1. tools/list has exact 10 tools
+    // 1. tools/list has exact 11 tools
     let list_raw = handle_json_line(
         r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
         &cfg,
@@ -348,7 +495,7 @@ async fn mcp_registers_all_10_tools_and_executes_read_and_write() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names.len(), 10);
+    assert_eq!(names.len(), 11);
     for expected in [
         "get_doc",
         "list_doc_sections",
@@ -360,6 +507,7 @@ async fn mcp_registers_all_10_tools_and_executes_read_and_write() {
         "append_doc_markdown",
         "replace_doc_section",
         "replace_doc_text",
+        "replace_doc_markdown",
     ] {
         assert!(names.contains(&expected), "missing MCP tool {expected}");
     }
@@ -421,7 +569,7 @@ async fn mcp_registers_all_10_tools_and_executes_read_and_write() {
         .unwrap()
         .contains("mcp-user"));
 
-    // 3. Execute all 4 write tools
+    // 3. Execute all 5 write tools
     let create_res = call_mcp(
         &cfg,
         &handler,
@@ -470,6 +618,19 @@ async fn mcp_registers_all_10_tools_and_executes_read_and_write() {
     .await;
     assert_eq!(rep_txt_res["result"]["isError"], false);
 
+    let rep_md_res = call_mcp(
+        &cfg,
+        &handler,
+        "replace_doc_markdown",
+        json!({ "doc": LIVE_DOC_ID, "markdown": "# Summary\n\nRewritten", "prev_revision_id": "rev-mcp-1" }),
+    )
+    .await;
+    assert_eq!(rep_md_res["result"]["isError"], false);
+    assert!(rep_md_res["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("rev-mcp-2"));
+
     for response in [
         get_res,
         sec_res,
@@ -481,6 +642,7 @@ async fn mcp_registers_all_10_tools_and_executes_read_and_write() {
         append_res,
         rep_sec_res,
         rep_txt_res,
+        rep_md_res,
     ] {
         let result = &response["result"];
         assert!(result["structuredContent"].is_object());
@@ -493,7 +655,7 @@ async fn mcp_registers_all_10_tools_and_executes_read_and_write() {
 }
 
 #[tokio::test]
-async fn mcp_read_only_blocks_all_4_write_tools() {
+async fn mcp_read_only_blocks_all_5_write_tools() {
     let svc = Arc::new(GdocsService::new_demo(false).unwrap());
     let handler = GdocsMcpHandler::new(svc);
     let ro_cfg = McpServerConfig::new("gdocs", "0.1.0").with_read_only(true);
@@ -508,7 +670,7 @@ async fn mcp_read_only_blocks_all_4_write_tools() {
     .await;
     assert_eq!(read_res["result"]["isError"], false);
 
-    // All 4 write tools are blocked with isError: true
+    // All 5 write tools are blocked with isError: true
     for (tool, args) in [
         ("create_doc", json!({ "title": "Blocked" })),
         (
@@ -522,6 +684,10 @@ async fn mcp_read_only_blocks_all_4_write_tools() {
         (
             "replace_doc_text",
             json!({ "doc": DEMO_DOC_SPEC_ID, "find": "BiteFoundry", "replace": "Blocked" }),
+        ),
+        (
+            "replace_doc_markdown",
+            json!({ "doc": DEMO_DOC_SPEC_ID, "markdown": "Blocked" }),
         ),
     ] {
         let res = call_mcp(&ro_cfg, &handler, tool, args).await;

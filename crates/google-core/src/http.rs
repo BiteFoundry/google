@@ -409,6 +409,7 @@ impl GoogleHttpClient {
     ) -> Result<String> {
         let mut token = self.auth.current_token().await?;
         let mut refreshed_on_401 = false;
+        let mut refresh_error = None;
         let mut attempt: usize = 0;
 
         loop {
@@ -447,9 +448,12 @@ impl GoogleHttpClient {
 
             if status == StatusCode::UNAUTHORIZED && !refreshed_on_401 {
                 refreshed_on_401 = true;
-                if let Ok(new_token) = self.auth.refresh_token().await {
-                    token = new_token;
-                    continue;
+                match self.auth.refresh_token().await {
+                    Ok(new_token) => {
+                        token = new_token;
+                        continue;
+                    }
+                    Err(err) => refresh_error = Some(err),
                 }
             }
 
@@ -470,7 +474,12 @@ impl GoogleHttpClient {
                 continue;
             }
 
-            return Err(map_google_api_error(status, url, &text, retry_after));
+            let mut err = map_google_api_error(status, url, &text, retry_after);
+            if let (GoogleError::AuthRequired { hint, .. }, Some(cause)) = (&mut err, refresh_error)
+            {
+                hint.push_str(&format!("; token refresh failed: {cause}"));
+            }
+            return Err(err);
         }
     }
 }

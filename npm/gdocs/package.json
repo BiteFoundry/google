@@ -1,6 +1,6 @@
 {
   "name": "@bitefoundry/gdocs",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "mcpName": "io.github.BiteFoundry/gdocs",
   "description": "Fast Google Docs terminal client & AI agent toolkit (CLI, TUI, HTTP API, MCP)",
   "repository": {
@@ -27,11 +27,11 @@
     "mcp"
   ],
   "optionalDependencies": {
-    "@bitefoundry/gdocs-win32-x64": "0.3.0",
-    "@bitefoundry/gdocs-win32-arm64": "0.3.0",
-    "@bitefoundry/gdocs-darwin-x64": "0.3.0",
-    "@bitefoundry/gdocs-darwin-arm64": "0.3.0",
-    "@bitefoundry/gdocs-linux-x64": "0.3.0",
-    "@bitefoundry/gdocs-linux-arm64": "0.3.0"
+    "@bitefoundry/gdocs-win32-x64": "0.3.1",
+    "@bitefoundry/gdocs-win32-arm64": "0.3.1",
+    "@bitefoundry/gdocs-darwin-x64": "0.3.1",
+    "@bitefoundry/gdocs-darwin-arm64": "0.3.1",
+    "@bitefoundry/gdocs-linux-x64": "0.3.1",
+    "@bitefoundry/gdocs-linux-arm64": "0.3.1"
   }
 }

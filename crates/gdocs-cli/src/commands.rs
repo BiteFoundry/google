@@ -9,16 +9,22 @@ use bitefoundry_runtime::updater::{
     check_or_apply_update_with_client, cleanup_stale_old_binary, UpdaterConfig,
 };
 use clap::{Args, Subcommand};
+use gdocs_core::mcp::{build_tool_defs, SERVER_INSTRUCTIONS};
 use gdocs_core::{
-    GdocsMcpHandler, ParseOptions, ServeOptions, DEFAULT_COMPACT_CHARS, DEFAULT_SERVE_BIND,
-    DEFAULT_SERVE_PORT,
+    search_cached_docs, GdocsMcpHandler, ParseOptions, ServeOptions, DEFAULT_COMPACT_CHARS,
+    DEFAULT_SERVE_BIND, DEFAULT_SERVE_PORT,
 };
 use google_core::http::build_reqwest_client;
-use google_core::mcp::{run_stdio, McpServerConfig, DEFAULT_MAX_OUTPUT_CHARS};
+use google_core::mcp::{
+    run_stdio, LazyMcpHandler, McpError, McpServerConfig, DEFAULT_MAX_OUTPUT_CHARS,
+};
 use google_core::GoogleError;
 use serde_json::json;
 
-use crate::auth_cmd::{build_service, build_service_or_public, print_json, GlobalContext};
+use crate::auth_cmd::{
+    build_service, build_service_or_public, open_cache_storage, print_json,
+    service_or_public_readonly, GlobalContext,
+};
 
 #[derive(Debug, Args)]
 pub struct GetArgs {
@@ -288,10 +294,14 @@ pub async fn run_list(ctx: &GlobalContext, args: ListArgs) -> Result<()> {
 }
 
 pub async fn run_search(ctx: &GlobalContext, args: SearchArgs) -> Result<()> {
-    let service = build_service_or_public(ctx, false)?;
-    let hits = service
-        .search_docs(&args.query, args.remote, args.limit)
-        .await?;
+    let hits = if args.remote || ctx.demo {
+        let service = build_service_or_public(ctx, false)?;
+        service
+            .search_docs(&args.query, args.remote, args.limit)
+            .await?
+    } else {
+        search_cached_docs(&open_cache_storage(ctx)?, &args.query, args.limit)?
+    };
     if ctx.json {
         return print_json(&json!({ "query": args.query, "hits": hits }));
     }
@@ -435,12 +445,17 @@ pub async fn run_serve(ctx: &GlobalContext, args: ServeArgs) -> Result<()> {
 }
 
 pub async fn run_mcp(ctx: &GlobalContext, args: McpArgs) -> Result<()> {
-    let read_only = ctx.read_only || args.read_only;
-    let service = build_service_or_public(ctx, read_only)?;
+    let read_only = args.read_only || service_or_public_readonly(ctx)?;
     let cfg = McpServerConfig::new("gdocs", env!("CARGO_PKG_VERSION"))
-        .with_read_only(read_only || service.is_readonly())
+        .with_instructions(SERVER_INSTRUCTIONS)
+        .with_read_only(read_only)
         .with_max_output_chars(args.max_output_chars);
-    let handler = GdocsMcpHandler::new(service);
+    let ctx = ctx.clone();
+    let handler = LazyMcpHandler::new(build_tool_defs(), move || {
+        build_service_or_public(&ctx, read_only)
+            .map(GdocsMcpHandler::new)
+            .map_err(|err| McpError::internal(format!("{err:#}")))
+    });
     run_stdio(cfg, handler).await?;
     Ok(())
 }

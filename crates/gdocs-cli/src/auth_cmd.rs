@@ -83,7 +83,7 @@ pub fn build_public_service() -> Result<Arc<GdocsService>> {
     let config_dir = resolve_config_dir()?;
     let db_path = account_cache_db_path(&config_dir, "public")?;
     let storage = GoogleStorage::open(&db_path)?;
-    Ok(Arc::new(GdocsService::new_public(storage)))
+    Ok(Arc::new(GdocsService::new_public(storage)?))
 }
 
 /// Builds a [`GdocsService`] for `--demo`, `--public`, or the active live account.
@@ -100,6 +100,46 @@ pub fn build_service_or_public(
     build_service_inner(ctx, force_readonly, true)
 }
 
+/// Opens the local cache `build_service_or_public` would use, without keyring or HTTP.
+pub fn open_cache_storage(ctx: &GlobalContext) -> Result<GoogleStorage> {
+    let (config_dir, account) = match resolve_profile(ctx, true)? {
+        Some((config_dir, account, _)) => (config_dir, account),
+        None => (resolve_config_dir()?, "public".to_string()),
+    };
+    Ok(GoogleStorage::open(&account_cache_db_path(
+        &config_dir,
+        &account,
+    )?)?)
+}
+
+/// Whether `build_service_or_public` would build a read-only service, decided from config alone.
+pub fn service_or_public_readonly(ctx: &GlobalContext) -> Result<bool> {
+    Ok(ctx.read_only
+        || (!ctx.demo && resolve_profile(ctx, true)?.is_none_or(|(_, _, p)| p.readonly)))
+}
+
+/// Resolves the live account profile to use; `None` selects the zero-login public mode.
+fn resolve_profile(
+    ctx: &GlobalContext,
+    allow_public_fallback: bool,
+) -> Result<Option<(PathBuf, String, AccountProfile)>> {
+    if ctx.public {
+        return Ok(None);
+    }
+    let config_dir = resolve_config_dir()?;
+    let config = GoogleConfig::load(&config_dir)?;
+    let (account_name, profile_opt) = config.resolve_account(ctx.account.as_deref())?;
+    match profile_opt {
+        Some(profile) => Ok(Some((config_dir, account_name.to_string(), profile.clone()))),
+        None if allow_public_fallback && ctx.account.is_none() => Ok(None),
+        None => Err(GoogleError::AuthRequired {
+            account: account_name.to_string(),
+            hint: "Read public links with `gdocs <shared-doc-url>`, sign in with `gdocs login --oauth-file auto` or `gdocs login --adc`, or try `gdocs --demo`.".to_string(),
+        }
+        .into()),
+    }
+}
+
 fn build_service_inner(
     ctx: &GlobalContext,
     force_readonly: bool,
@@ -110,23 +150,11 @@ fn build_service_inner(
             ctx.read_only || force_readonly,
         )?));
     }
-    if ctx.public {
+    let Some((config_dir, account_name, profile)) = resolve_profile(ctx, allow_public_fallback)?
+    else {
         return build_public_service();
-    }
-
-    let config_dir = resolve_config_dir()?;
-    let config = GoogleConfig::load(&config_dir)?;
-    let (account_name, profile_opt) = config.resolve_account(ctx.account.as_deref())?;
-    let Some(profile) = profile_opt.cloned() else {
-        if allow_public_fallback && ctx.account.is_none() {
-            return build_public_service();
-        }
-        return Err(GoogleError::AuthRequired {
-            account: account_name.to_string(),
-            hint: "Read public links with `gdocs <shared-doc-url>`, sign in with `gdocs login --oauth-file auto` or `gdocs login --adc`, or try `gdocs --demo`.".to_string(),
-        }
-        .into());
     };
+    let account_name = account_name.as_str();
 
     let ca_cert_path = profile.ca_cert_path.as_deref().map(PathBuf::from);
     let quota_project_id = resolve_effective_quota_project(&profile);
@@ -141,11 +169,11 @@ fn build_service_inner(
         account_name,
         profile.clone(),
         store,
-        reqwest_client,
+        reqwest_client.clone(),
         GOOGLE_TOKEN_URL,
         "gdocs",
     ));
-    let google_http = GoogleHttpClient::new(http_cfg, provider)?;
+    let google_http = GoogleHttpClient::with_http(http_cfg, provider, reqwest_client);
     let api = GdocsApiClient::new(google_http);
 
     let db_path = account_cache_db_path(&config_dir, account_name)?;

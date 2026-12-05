@@ -4,6 +4,7 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
+use google_core::http::build_reqwest_client;
 use google_core::{parse_google_resource, GoogleError, GoogleResourceKind, GoogleStorage, Result};
 use serde_json::Value;
 
@@ -23,7 +24,7 @@ use crate::public_export::{
 };
 use crate::sync_cache::{
     cache_doc_detail, cache_doc_summaries, cache_parsed_tab, list_cached_public_docs,
-    split_resource_id,
+    search_cached_docs,
 };
 
 /// Account metadata attached to a live [`GdocsService`].
@@ -90,13 +91,15 @@ impl GdocsService {
         })
     }
 
-    /// Creates a zero-login read-only [`GdocsService`] backed by Google Docs' public Markdown export.
-    pub fn new_public(storage: GoogleStorage) -> Self {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
-        Self::new_public_with_base(storage, client, DEFAULT_DOCS_WEB_BASE_URL)
+    /// Creates a zero-login read-only [`GdocsService`] backed by Google Docs' public Markdown export,
+    /// trusting the same extra corporate CAs as the live client.
+    pub fn new_public(storage: GoogleStorage) -> Result<Self> {
+        let client = build_reqwest_client(Duration::from_secs(30), None)?;
+        Ok(Self::new_public_with_base(
+            storage,
+            client,
+            DEFAULT_DOCS_WEB_BASE_URL,
+        ))
     }
 
     /// Creates a zero-login read-only [`GdocsService`] targeting a custom web base URL (e.g. local mock server).
@@ -297,27 +300,7 @@ impl GdocsService {
                 .collect());
         }
 
-        let guard = self.lock_storage()?;
-        let hits = guard.search_fts(trimmed, Some("document"), limit)?;
-        Ok(hits
-            .into_iter()
-            .map(|h| {
-                let (doc_id, tab_id) = split_resource_id(&h.resource_id);
-                let web_view_link = doc_web_view_link(&doc_id, tab_id.as_deref());
-                DocSearchHit {
-                    doc_id,
-                    tab_id,
-                    title: h.title,
-                    snippet: h.snippet,
-                    source: if h.used_fallback_like {
-                        "local_like".to_string()
-                    } else {
-                        "local_fts".to_string()
-                    },
-                    web_view_link,
-                }
-            })
-            .collect())
+        search_cached_docs(&*self.lock_storage()?, trimmed, limit)
     }
 
     /// Lists comments on a Google Doc.

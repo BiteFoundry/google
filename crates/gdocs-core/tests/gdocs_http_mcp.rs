@@ -532,3 +532,12 @@ async fn mcp_read_only_blocks_all_4_write_tools() {
             .contains("--read-only"));
     }
 }
+
+#[test]
+fn tool_schemas_reject_unknown_arguments_and_declare_open_world() {
+    for tool in gdocs_core::mcp::build_tool_defs() {
+        google_core::mcp::validate_schema_additional_properties(&tool.input_schema)
+            .unwrap_or_else(|err| panic!("{}: {err}", tool.name));
+        assert!(tool.annotations.open_world_hint.is_some(), "{}", tool.name);
+    }
+}

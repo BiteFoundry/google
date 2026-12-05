@@ -50,3 +50,4 @@ pub use serve::{
     RouterSecurity, ServeAuth, ServeOptions, DEFAULT_SERVE_BIND, DEFAULT_SERVE_PORT,
 };
 pub use sync::{AccountMeta, GdocsService};
+pub use sync_cache::search_cached_docs;

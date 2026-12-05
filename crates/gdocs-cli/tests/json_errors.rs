@@ -262,3 +262,39 @@ fn missing_doc_without_json_flag_prints_clean_error_on_stderr() {
         "expected clean `Error: ...` on stderr, got: {stderr}"
     );
 }
+
+#[test]
+fn local_search_answers_from_the_cache_without_auth_or_network() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut config = google_core::GoogleConfig::default();
+    config.accounts.insert(
+        config.active_account.clone(),
+        google_core::AccountProfile {
+            // Building an HTTP client for this profile fails on the missing CA bundle.
+            ca_cert_path: Some(tmp.path().join("missing-ca.pem").display().to_string()),
+            ..Default::default()
+        },
+    );
+    config.save(tmp.path()).unwrap();
+    let db_path = google_core::account_cache_db_path(tmp.path(), &config.active_account).unwrap();
+    google_core::GoogleStorage::open(&db_path)
+        .unwrap()
+        .upsert_fts_entry("doc-offline", "document", "Offline roadmap", "cached body")
+        .unwrap();
+
+    let out = gdocs_bin()
+        .env("BITEFOUNDRY_GOOGLE_CONFIG_DIR", tmp.path())
+        .env("HTTPS_PROXY", "http://127.0.0.1:9")
+        .env("HTTP_PROXY", "http://127.0.0.1:9")
+        .args(["search", "roadmap", "--json"])
+        .output()
+        .expect("spawn gdocs search");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(body["hits"][0]["doc_id"], "doc-offline");
+    assert_eq!(body["hits"][0]["source"], "local_fts");
+}

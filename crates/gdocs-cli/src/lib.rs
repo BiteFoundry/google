@@ -138,7 +138,7 @@ pub enum Command {
 pub const FLAGS_WITH_VALUE: &[&str] = &["--account", "--theme"];
 
 /// Long-running subcommands that run on a multi-threaded Tokio runtime (bare `gdocs` TUI too).
-pub const MULTI_THREAD_CMDS: &[&str] = &["serve", "mcp"];
+pub const MULTI_THREAD_CMDS: &[&str] = &["serve"];
 
 /// Returns `true` when the raw CLI arguments request `--json` / `-j` output before `--`.
 pub fn args_request_json<I, S>(args: I) -> bool
@@ -327,7 +327,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn selects_multi_thread_runtime_for_tui_serve_and_mcp_only() {
+    fn selects_multi_thread_runtime_for_tui_and_serve_only() {
         let multi = |args: &[&str]| {
             bitefoundry_runtime::cli::needs_multi_thread_runtime(
                 args,
@@ -338,7 +338,7 @@ mod tests {
         assert!(multi(&["gdocs"]));
         assert!(multi(&["gdocs", "--theme", "editorial-dark", "--demo"]));
         assert!(multi(&["gdocs", "--account", "work", "serve"]));
-        assert!(multi(&["gdocs", "--account=work", "mcp"]));
+        assert!(!multi(&["gdocs", "--account=work", "mcp"]));
         assert!(!multi(&["gdocs", "--account", "mcp", "list"]));
         assert!(!multi(&["gdocs", "get", "doc-1"]));
         assert!(!multi(&["gdocs", "--version"]));

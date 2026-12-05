@@ -6,7 +6,7 @@ use google_core::{CachedDocSnapshot, CachedDriveFile, GoogleStorage, Result};
 use time::OffsetDateTime;
 
 use crate::api::GOOGLE_DOC_MIME;
-use crate::models::{doc_web_view_link, DocDetail, DocSection, DocSummary};
+use crate::models::{doc_web_view_link, DocDetail, DocSearchHit, DocSection, DocSummary};
 use crate::parser::ParsedTab;
 
 pub(crate) fn list_cached_public_docs(
@@ -145,6 +145,35 @@ pub(crate) fn cache_doc_summaries(storage: &mut GoogleStorage, docs: &[DocSummar
         .collect();
     // Titles stay searchable via FTS even before full doc content is downloaded.
     storage.upsert_drive_files_batch(&files)
+}
+
+/// Searches cached Google Docs in the local SQLite FTS5 index (Korean/CJK `LIKE` fallback);
+/// needs no auth or network.
+pub fn search_cached_docs(
+    storage: &GoogleStorage,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<DocSearchHit>> {
+    let hits = storage.search_fts(query, Some("document"), limit)?;
+    Ok(hits
+        .into_iter()
+        .map(|h| {
+            let (doc_id, tab_id) = split_resource_id(&h.resource_id);
+            let web_view_link = doc_web_view_link(&doc_id, tab_id.as_deref());
+            DocSearchHit {
+                doc_id,
+                tab_id,
+                title: h.title,
+                snippet: h.snippet,
+                source: if h.used_fallback_like {
+                    "local_like".to_string()
+                } else {
+                    "local_fts".to_string()
+                },
+                web_view_link,
+            }
+        })
+        .collect())
 }
 
 pub(crate) fn split_resource_id(resource_id: &str) -> (String, Option<String>) {

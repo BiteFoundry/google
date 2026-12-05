@@ -327,7 +327,16 @@ impl GoogleHttpClient {
     /// Creates a new [`GoogleHttpClient`].
     pub fn new(config: GoogleHttpConfig, auth: Arc<dyn TokenProvider>) -> Result<Self> {
         let http = build_reqwest_client(config.timeout, config.ca_cert_path.as_ref())?;
-        Ok(Self { http, config, auth })
+        Ok(Self::with_http(config, auth, http))
+    }
+
+    /// Creates a [`GoogleHttpClient`] that reuses `http` (e.g. the token provider's client).
+    pub fn with_http(
+        config: GoogleHttpConfig,
+        auth: Arc<dyn TokenProvider>,
+        http: reqwest::Client,
+    ) -> Self {
+        Self { http, config, auth }
     }
 
     /// Returns the configured Google API endpoints.

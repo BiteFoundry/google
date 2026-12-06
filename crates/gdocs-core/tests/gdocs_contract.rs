@@ -502,6 +502,12 @@ async fn spawn_mock_google_api() -> (String, MockGoogleState) {
             get(|Query(q): Query<HashMap<String, String>>| async move {
                 assert_eq!(q["supportsAllDrives"], "true");
                 assert_eq!(q["includeItemsFromAllDrives"], "true");
+                // Drive rejects orderBy with a fullText search (400).
+                let full_text = q["q"].contains("fullText contains");
+                assert_eq!(
+                    q.get("orderBy").map(String::as_str),
+                    (!full_text).then_some("modifiedTime desc")
+                );
                 Json(json!({
                     "files": [{
                         "id": MOCK_DOC_ID,
@@ -627,6 +633,13 @@ async fn mock_google_api_e2e_read_list_comments_and_edits() {
     let listed = svc.list_docs(None, false, None, 10).await.unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].doc_id, MOCK_DOC_ID);
+    // fullText search omits orderBy; folder-only / whitespace queries keep it (mock asserts).
+    let searched = svc.list_docs(None, false, Some("roadmap"), 10).await;
+    assert_eq!(searched.unwrap().len(), 1);
+    let blank = svc
+        .list_docs(Some("folder-abc"), false, Some("   "), 10)
+        .await;
+    assert_eq!(blank.unwrap().len(), 1);
 
     let all_comments = svc.list_comments(MOCK_DOC_ID, false).await.unwrap();
     assert_eq!(all_comments.len(), 2);

@@ -200,6 +200,12 @@ pub fn build_tool_defs() -> Vec<McpToolDef> {
     // Every tool reaches Google except the local cache status report.
     for tool in &mut tools {
         tool.annotations.open_world_hint = Some(tool.name != "gdocs_status");
+        // Whole-section/body replacement deletes existing content (tables included). Hint
+        // only: `McpToolDef::destructive` would also demand `confirm` from every caller.
+        tool.annotations.destructive_hint |= matches!(
+            tool.name.as_str(),
+            "replace_doc_section" | "replace_doc_markdown"
+        );
     }
     tools
 }

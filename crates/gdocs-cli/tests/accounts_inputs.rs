@@ -2,7 +2,7 @@
 //! through the real binary, with the OS keyring disabled.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use gdocs_core::DEMO_DOC_SPEC_ID;
@@ -33,6 +33,199 @@ fn stdout_json(out: &Output) -> Value {
 
 fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// Hand-written, since `gdocs login` refuses these names: only an older Unix config has them.
+/// `work` is the ordinary sibling whose folder Windows would alias with `work.`.
+const LEGACY_CONFIG: &str = r#"active_account = "work."
+
+[accounts."con.txt"]
+email = "con@example.com"
+
+[accounts."work."]
+email = "legacy@example.com"
+
+[accounts.work]
+email = "work@example.com"
+"#;
+
+fn token(access_token: &str) -> TokenSet {
+    TokenSet {
+        access_token: access_token.to_string(),
+        refresh_token: None,
+        expires_at_unix: i64::MAX,
+        granted_scopes: Vec::new(),
+        token_type: "Bearer".to_string(),
+    }
+}
+
+/// Writes the legacy config plus the sibling's token and cache sentinel; returns those two paths.
+fn write_legacy_fixture(dir: &Path) -> (PathBuf, PathBuf) {
+    std::fs::write(dir.join("config.toml"), LEGACY_CONFIG).unwrap();
+    KeyringTokenStore::new(dir)
+        .save_fallback_only("work", &token("ya29.sibling"))
+        .unwrap();
+    let cache = account_cache_db_path(dir, "work").unwrap();
+    std::fs::write(&cache, b"sibling-cache").unwrap();
+    (account_token_fallback_path(dir, "work").unwrap(), cache)
+}
+
+fn assert_sibling_intact(sibling_token: &Path, sibling_cache: &Path) {
+    let token = std::fs::read_to_string(sibling_token).unwrap();
+    assert!(token.contains("ya29.sibling"), "{token}");
+    assert_eq!(std::fs::read(sibling_cache).unwrap(), b"sibling-cache");
+}
+
+#[cfg(not(windows))]
+#[test]
+fn unix_legacy_account_names_keep_working_but_stay_closed_to_login() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sibling_token, sibling_cache) = write_legacy_fixture(dir.path());
+    KeyringTokenStore::new(dir.path())
+        .save_fallback_only("work.", &token("ya29.legacy"))
+        .unwrap();
+    let legacy_token = account_token_fallback_path(dir.path(), "work.").unwrap();
+    let legacy_cache = account_cache_db_path(dir.path(), "work.").unwrap();
+    drop(google_core::GoogleStorage::open(&legacy_cache).unwrap());
+
+    let list = gdocs(dir.path())
+        .args(["accounts", "list", "--json"])
+        .output()
+        .unwrap();
+    assert!(list.status.success(), "{}", stderr(&list));
+    let listed = stdout_json(&list);
+    assert_eq!(listed["active_account"], "work.");
+    let names: Vec<&str> = listed["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["con.txt", "work", "work."]);
+
+    let whoami = gdocs(dir.path())
+        .args(["whoami", "--json"])
+        .output()
+        .unwrap();
+    assert!(whoami.status.success(), "{}", stderr(&whoami));
+    let whoami = stdout_json(&whoami);
+    assert_eq!(whoami["account"], "work.");
+    assert_eq!(whoami["configured"], true);
+    assert_eq!(whoami["email"], "legacy@example.com");
+    assert_eq!(whoami["has_token"], true);
+    assert_eq!(whoami["token_error"], Value::Null, "{whoami}");
+
+    let doctor = gdocs(dir.path())
+        .args(["doctor", "--json"])
+        .output()
+        .unwrap();
+    assert!(doctor.status.success(), "{}", stderr(&doctor));
+    let doctor = stdout_json(&doctor);
+    assert_eq!(doctor["active_account"], "work.");
+    assert_eq!(doctor["account_configured"], true);
+    assert_eq!(doctor["has_token"], true);
+    assert_eq!(doctor["token_error"], Value::Null, "{doctor}");
+    assert_eq!(doctor["cache_db_exists"], true);
+    assert_eq!(doctor["cache_db_error"], Value::Null, "{doctor}");
+
+    // New profiles and unconfigured overrides keep the strict cross-platform rule.
+    let missing_adc = dir.path().join("missing-adc.json");
+    let missing_adc = missing_adc.to_str().unwrap();
+    for account in [None, Some("con.txt"), Some("aux")] {
+        let mut login = gdocs(dir.path());
+        if let Some(account) = account {
+            login.args(["--account", account]);
+        }
+        let login = login
+            .args(["login", "--adc", "--adc-path", missing_adc])
+            .output()
+            .unwrap();
+        assert!(!login.status.success(), "login {account:?}");
+        assert!(
+            stderr(&login).contains("reserved device name"),
+            "{}",
+            stderr(&login)
+        );
+    }
+    for command in ["whoami", "doctor"] {
+        let out = gdocs(dir.path())
+            .args(["--account", "aux", command, "--json"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{command} --account aux");
+        assert_eq!(stdout_json(&out)["error"]["code"], "invalid_argument");
+    }
+
+    let switched = gdocs(dir.path())
+        .args(["accounts", "use", "con.txt"])
+        .output()
+        .unwrap();
+    assert!(switched.status.success(), "{}", stderr(&switched));
+    assert_eq!(
+        GoogleConfig::load(dir.path()).unwrap().active_account,
+        "con.txt"
+    );
+    let switched = gdocs(dir.path())
+        .args(["accounts", "use", "work."])
+        .output()
+        .unwrap();
+    assert!(switched.status.success(), "{}", stderr(&switched));
+
+    let logout = gdocs(dir.path())
+        .args(["accounts", "logout", "work.", "--json"])
+        .output()
+        .unwrap();
+    assert!(logout.status.success(), "{}", stderr(&logout));
+    assert_eq!(stdout_json(&logout)["active_account"], "default");
+    let config = GoogleConfig::load(dir.path()).unwrap();
+    assert_eq!(config.active_account, "default");
+    let names: Vec<&str> = config.accounts.keys().map(String::as_str).collect();
+    assert_eq!(names, ["con.txt", "work"]);
+    assert!(
+        !legacy_token.exists(),
+        "logout must delete the stored token"
+    );
+    assert!(legacy_cache.exists(), "logout must keep the cache DB");
+    assert_sibling_intact(&sibling_token, &sibling_cache);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_rejects_legacy_account_names_before_touching_files() {
+    use google_core::TokenStore;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (sibling_token, sibling_cache) = write_legacy_fixture(dir.path());
+
+    assert!(GoogleConfig::load(dir.path()).is_err());
+    for args in [
+        &["accounts", "list"][..],
+        &["accounts", "logout", "work."],
+        &["whoami"],
+        &["doctor"],
+    ] {
+        let out = gdocs(dir.path()).args(args).output().unwrap();
+        assert!(!out.status.success(), "{args:?}");
+        assert!(
+            stderr(&out).contains("reserved device name"),
+            "{}",
+            stderr(&out)
+        );
+    }
+    // `work.` would resolve to the sibling's `work` folder on Windows.
+    let store = KeyringTokenStore::with_service("bitefoundry-google-legacy-test", dir.path());
+    for legacy in ["con.txt", "work."] {
+        assert!(
+            account_cache_db_path(dir.path(), legacy).is_err(),
+            "{legacy}"
+        );
+        assert!(store.load(legacy).is_err(), "{legacy}");
+        assert!(store.delete(legacy).is_err(), "{legacy}");
+        assert!(store
+            .save_fallback_only(legacy, &token("ya29.overwrite"))
+            .is_err());
+    }
+    assert_sibling_intact(&sibling_token, &sibling_cache);
 }
 
 #[test]

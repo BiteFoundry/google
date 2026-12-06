@@ -12,7 +12,7 @@ use bitefoundry_auth::{
 };
 
 use crate::auth::{TokenSet, KEYRING_SERVICE};
-use crate::config::{account_token_fallback_path, validate_account_name};
+use crate::config::{account_token_fallback_path, validate_existing_account_name};
 use crate::error::{GoogleError, Result};
 
 pub use bitefoundry_auth::TokenBackend;
@@ -54,7 +54,7 @@ impl MemoryTokenStore {
 
 impl TokenStore for MemoryTokenStore {
     fn load(&self, account: &str) -> Result<Option<TokenSet>> {
-        validate_account_name(account)?;
+        validate_existing_account_name(account)?;
         let guard = self
             .accounts
             .read()
@@ -68,7 +68,7 @@ impl TokenStore for MemoryTokenStore {
     }
 
     fn save(&self, account: &str, token: &TokenSet) -> Result<()> {
-        validate_account_name(account)?;
+        validate_existing_account_name(account)?;
         let mut guard = self
             .accounts
             .write()
@@ -81,7 +81,7 @@ impl TokenStore for MemoryTokenStore {
     }
 
     fn delete(&self, account: &str) -> Result<()> {
-        validate_account_name(account)?;
+        validate_existing_account_name(account)?;
         let mut guard = self
             .accounts
             .write()
@@ -120,7 +120,6 @@ impl KeyringTokenStore {
     }
 
     fn account_store(&self, account: &str) -> Result<SharedKeyringStore<TokenSet>> {
-        validate_account_name(account)?;
         let fallback = account_token_fallback_path(&self.config_dir, account)?;
         let cfg = KeyringStoreConfig::new(&self.service, fallback)
             .with_account(account)
@@ -137,10 +136,9 @@ impl KeyringTokenStore {
 
     /// Saves `token` directly to the atomic `0600` fallback file (used when keyring is disabled/unavailable).
     pub fn save_fallback_only(&self, account: &str, token: &TokenSet) -> Result<()> {
-        validate_account_name(account)?;
+        let fallback = account_token_fallback_path(&self.config_dir, account)?;
         let serialized = serde_json::to_string_pretty(token)
             .map_err(|err| GoogleError::Config(format!("failed to serialize token: {err}")))?;
-        let fallback = account_token_fallback_path(&self.config_dir, account)?;
         write_atomic_0600(&fallback, serialized.as_bytes())
             .map_err(|err| GoogleError::Config(err.to_string()))
     }

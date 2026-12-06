@@ -341,37 +341,45 @@ async fn account_token_provider_refreshes_expired_oauth_token_and_persists() {
     );
     let base = spawn_mock(app).await;
 
-    let store = Arc::new(MemoryTokenStore::with_token(
-        "work",
-        TokenSet {
-            access_token: "ya29.expired".to_string(),
-            refresh_token: Some("1//refresh-xyz".to_string()),
-            expires_at_unix: 1, // expired long ago
-            granted_scopes: vec![SCOPE_DOCS_READ.to_string()],
-            token_type: "Bearer".to_string(),
-        },
-    ));
-
-    let profile = AccountProfile {
-        auth_mode: AuthMode::OAuth,
-        client_id: Some("cid.apps.googleusercontent.com".to_string()),
-        ..AccountProfile::default()
+    // Unix keeps renewing already-configured legacy names that new logins refuse.
+    let accounts: &[&str] = if cfg!(windows) {
+        &["work"]
+    } else {
+        &["work", "con.txt", "work."]
     };
-    let provider = AccountTokenProvider::new(
-        "work",
-        profile,
-        store.clone(),
-        reqwest::Client::new(),
-        format!("{base}/token"),
-        "gdocs",
-    );
+    for &account in accounts {
+        let store = Arc::new(MemoryTokenStore::with_token(
+            account,
+            TokenSet {
+                access_token: "ya29.expired".to_string(),
+                refresh_token: Some("1//refresh-xyz".to_string()),
+                expires_at_unix: 1, // expired long ago
+                granted_scopes: vec![SCOPE_DOCS_READ.to_string()],
+                token_type: "Bearer".to_string(),
+            },
+        ));
 
-    let tok = provider.current_token().await.unwrap();
-    assert_eq!(tok.access_token, "ya29.renewed");
-    assert_eq!(tok.refresh_token.as_deref(), Some("1//refresh-xyz"));
+        let profile = AccountProfile {
+            auth_mode: AuthMode::OAuth,
+            client_id: Some("cid.apps.googleusercontent.com".to_string()),
+            ..AccountProfile::default()
+        };
+        let provider = AccountTokenProvider::new(
+            account,
+            profile,
+            store.clone(),
+            reqwest::Client::new(),
+            format!("{base}/token"),
+            "gdocs",
+        );
 
-    let persisted = store.load("work").unwrap().unwrap();
-    assert_eq!(persisted.access_token, "ya29.renewed");
+        let tok = provider.current_token().await.unwrap();
+        assert_eq!(tok.access_token, "ya29.renewed", "{account}");
+        assert_eq!(tok.refresh_token.as_deref(), Some("1//refresh-xyz"));
+
+        let persisted = store.load(account).unwrap().unwrap();
+        assert_eq!(persisted.access_token, "ya29.renewed", "{account}");
+    }
 }
 
 #[tokio::test]

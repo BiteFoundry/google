@@ -308,6 +308,13 @@ async fn http_mcp_requires_auth_and_combines_read_only_sources() {
         .await
         .unwrap();
         assert_eq!(call["result"]["isError"], !mcp_writes, "{case}: {call}");
+        if !mcp_writes {
+            // HTTP names its own switch; the stdio `--read-only` flag does not apply here.
+            let text = call["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains("read-only"), "{case}: {text}");
+            assert!(text.contains("--mcp-allow-write"), "{case}: {text}");
+            assert!(!text.contains("--read-only"), "{case}: {text}");
+        }
 
         // REST keeps its own rule: only --read-only or a readonly account answers 403.
         let put = reqwest::Client::new()
@@ -510,6 +517,16 @@ async fn mcp_registers_all_11_tools_and_executes_read_and_write() {
         "replace_doc_markdown",
     ] {
         assert!(names.contains(&expected), "missing MCP tool {expected}");
+    }
+    for tool in list_json["result"]["tools"].as_array().unwrap() {
+        let destructive = matches!(
+            tool["name"].as_str(),
+            Some("replace_doc_section" | "replace_doc_markdown")
+        );
+        assert_eq!(
+            tool["annotations"]["destructiveHint"], destructive,
+            "{tool}"
+        );
     }
 
     // 2. Execute all 6 read tools

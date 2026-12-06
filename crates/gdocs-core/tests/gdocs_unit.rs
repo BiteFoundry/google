@@ -394,3 +394,25 @@ async fn mcp_get_doc_honors_compact_and_max_chars_parameters() {
     assert!(inner["omitted_chars"].as_u64().unwrap() > 0);
     assert!(inner["compact_hint"].as_str().unwrap().contains("--full"));
 }
+
+#[tokio::test]
+async fn section_dry_run_diff_shows_deleted_table_rows() {
+    let svc = GdocsService::new_demo(false).unwrap();
+    let preview = svc
+        .replace_doc_section(
+            DEMO_DOC_SPEC_ID,
+            None,
+            "Core Components",
+            "Replaced",
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+    let diff = preview.dry_run.unwrap().unified_diff;
+    assert!(diff.contains("-| Crate | Role | Status |"), "{diff}");
+    assert!(diff.contains("-| google-core |"), "{diff}");
+    assert!(diff.contains("+Replaced"), "{diff}");
+    // The heading itself is kept, so it must not show up as deleted.
+    assert!(!diff.contains("Core Components"), "{diff}");
+}

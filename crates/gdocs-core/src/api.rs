@@ -130,7 +130,8 @@ impl GdocsApiClient {
         if shared_with_me {
             clauses.push("sharedWithMe = true".to_string());
         }
-        if let Some(q) = query.map(str::trim).filter(|s| !s.is_empty()) {
+        let query = query.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(q) = query {
             let escaped = escape_drive_query_literal(q);
             clauses.push(format!(
                 "(name contains '{escaped}' or fullText contains '{escaped}')"
@@ -145,8 +146,12 @@ impl GdocsApiClient {
             .append_pair("includeItemsFromAllDrives", "true")
             .append_pair("q", &clauses.join(" and "))
             .append_pair("pageSize", &page_size.to_string())
-            .append_pair("orderBy", "modifiedTime desc")
             .append_pair("fields", DRIVE_FILES_FIELDS);
+        // Drive answers 400 when `orderBy` accompanies a `fullText` search.
+        if query.is_none() {
+            url.query_pairs_mut()
+                .append_pair("orderBy", "modifiedTime desc");
+        }
 
         let resp: DriveFileListResponse = self.http.get_json(url.as_str()).await?;
         Ok(resp.files.into_iter().map(Into::into).collect())

@@ -134,10 +134,9 @@ impl Default for GoogleConfig {
     }
 }
 
-/// Validates an account name against `[a-zA-Z0-9._-]` and rejects path traversal attempts,
-/// Windows device names (`CON`, `nul.txt`) and a trailing dot, which Windows strips from the
-/// account directory name.
-pub fn validate_account_name(account: &str) -> Result<()> {
+/// Checks the account name rules shared by every platform: `[a-zA-Z0-9._-]`, at most
+/// [`MAX_ACCOUNT_NAME_LEN`] bytes, and no `.`/`..`/leading dot/doubled dot (path traversal).
+fn validate_account_name_syntax(account: &str) -> Result<()> {
     if account.is_empty() {
         return Err(GoogleError::InvalidInput(
             "account name must not be empty".to_string(),
@@ -161,6 +160,14 @@ pub fn validate_account_name(account: &str) -> Result<()> {
             "account name '{account}' must match [a-zA-Z0-9._-]"
         )));
     }
+    Ok(())
+}
+
+/// Validates a name for a new account profile on every platform: the shared syntax rules plus
+/// Windows device names (`CON`, `nul.txt`) and a trailing dot, which Windows strips from the
+/// account directory name.
+pub fn validate_account_name(account: &str) -> Result<()> {
+    validate_account_name_syntax(account)?;
     let stem = account.split_once('.').map_or(account, |(stem, _)| stem);
     if account.ends_with('.') || bitefoundry_runtime::is_windows_reserved_name(stem) {
         return Err(GoogleError::InvalidInput(format!(
@@ -168,6 +175,18 @@ pub fn validate_account_name(account: &str) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+/// Validates the name of an already-configured account before it reaches a path or the keyring.
+/// Unix keeps profiles named like Windows devices or with a trailing dot (`con.txt`, `work.`);
+/// Windows applies the strict [`validate_account_name`], since such a folder would alias a device
+/// or another account.
+pub(crate) fn validate_existing_account_name(account: &str) -> Result<()> {
+    if cfg!(windows) {
+        validate_account_name(account)
+    } else {
+        validate_account_name_syntax(account)
+    }
 }
 
 /// Resolves the BiteFoundry Google configuration directory.
@@ -197,7 +216,7 @@ pub fn config_file_path(config_dir: &Path) -> PathBuf {
 
 /// Returns `<config_dir>/accounts/<account>` after validating the account name.
 pub fn account_dir(config_dir: &Path, account: &str) -> Result<PathBuf> {
-    validate_account_name(account)?;
+    validate_existing_account_name(account)?;
     Ok(config_dir.join("accounts").join(account))
 }
 
@@ -234,9 +253,9 @@ impl GoogleConfig {
 
     /// Validates `active_account` and every key in `accounts`.
     pub fn validate(&self) -> Result<()> {
-        validate_account_name(&self.active_account)?;
+        validate_existing_account_name(&self.active_account)?;
         for name in self.accounts.keys() {
-            validate_account_name(name)?;
+            validate_existing_account_name(name)?;
         }
         Ok(())
     }
@@ -254,13 +273,19 @@ impl GoogleConfig {
     }
 
     /// Resolves the target account name (explicit override or `active_account`) and profile.
+    /// A configured name passes the existing-account rule; any other name the strict one.
     pub fn resolve_account<'a>(
         &'a self,
         requested: Option<&'a str>,
     ) -> Result<(&'a str, Option<&'a AccountProfile>)> {
         let name = requested.unwrap_or(self.active_account.as_str());
-        validate_account_name(name)?;
-        Ok((name, self.accounts.get(name)))
+        let profile = self.accounts.get(name);
+        if profile.is_some() {
+            validate_existing_account_name(name)?;
+        } else {
+            validate_account_name(name)?;
+        }
+        Ok((name, profile))
     }
 
     /// Inserts or updates a named account profile after validating `name`.
@@ -320,6 +345,96 @@ mod tests {
 
         let too_long = "a".repeat(MAX_ACCOUNT_NAME_LEN + 1);
         assert!(validate_account_name(&too_long).is_err());
+    }
+
+    #[test]
+    fn existing_names_relax_only_windows_folder_rules_on_unix() {
+        let too_long = "a".repeat(MAX_ACCOUNT_NAME_LEN + 1);
+        for invalid in [
+            "",
+            ".",
+            "..",
+            ".hidden",
+            "a..b",
+            "foo/bar",
+            "has space",
+            too_long.as_str(),
+        ] {
+            assert!(
+                validate_existing_account_name(invalid).is_err(),
+                "should reject {invalid:?}"
+            );
+        }
+        for legacy in ["con.txt", "work.", "CON", "lpt9.backup"] {
+            assert!(validate_account_name(legacy).is_err(), "{legacy}");
+            assert_eq!(
+                validate_existing_account_name(legacy).is_ok(),
+                !cfg!(windows),
+                "{legacy}"
+            );
+        }
+    }
+
+    /// Hand-written, since `upsert_account` refuses these names: only an older Unix config has them.
+    const LEGACY_CONFIG: &str = r#"active_account = "work."
+
+[accounts."con.txt"]
+readonly = true
+
+[accounts."work."]
+email = "legacy@example.com"
+
+[accounts.work]
+email = "work@example.com"
+"#;
+
+    #[test]
+    fn legacy_config_loads_and_saves_on_unix_and_is_rejected_on_windows() {
+        let dir = tempdir().unwrap();
+        fs::write(config_file_path(dir.path()), LEGACY_CONFIG).unwrap();
+        if cfg!(windows) {
+            assert!(GoogleConfig::load(dir.path()).is_err());
+            for legacy in ["con.txt", "work."] {
+                assert!(account_dir(dir.path(), legacy).is_err(), "{legacy}");
+            }
+            return;
+        }
+
+        let mut cfg = GoogleConfig::load(dir.path()).unwrap();
+        let (name, profile) = cfg.resolve_account(None).unwrap();
+        assert_eq!(name, "work.");
+        assert_eq!(
+            profile.unwrap().email.as_deref(),
+            Some("legacy@example.com")
+        );
+        assert!(
+            cfg.resolve_account(Some("con.txt"))
+                .unwrap()
+                .1
+                .unwrap()
+                .readonly
+        );
+        assert!(cfg.resolve_account(Some("other")).unwrap().1.is_none());
+        for unconfigured in ["con", "aux", "nul.txt", "other."] {
+            assert!(
+                cfg.resolve_account(Some(unconfigured)).is_err(),
+                "{unconfigured}"
+            );
+        }
+        for new_name in ["work.", "con.txt", "aux"] {
+            let profile = AccountProfile::default();
+            assert!(cfg.upsert_account(new_name, profile).is_err(), "{new_name}");
+        }
+        assert_ne!(
+            account_dir(dir.path(), "work.").unwrap(),
+            account_dir(dir.path(), "work").unwrap()
+        );
+
+        // Saving a change to a sibling keeps the legacy entries.
+        cfg.upsert_account("home", AccountProfile::default())
+            .unwrap();
+        cfg.save(dir.path()).unwrap();
+        assert_eq!(GoogleConfig::load(dir.path()).unwrap(), cfg);
     }
 
     #[test]

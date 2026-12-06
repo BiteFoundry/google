@@ -195,7 +195,6 @@ pub fn plan_replace_section(
 
     let delete_start = section.body_start_utf16;
     let delete_end = clamp_delete_end(section.end_utf16, parsed.body_end_utf16);
-    let before_body = parsed.plain_map.slice_utf16(delete_start, delete_end);
 
     let normalized = normalize_newlines(new_markdown);
     let mut insert_md = normalized.trim_end_matches('\n').to_string();
@@ -222,7 +221,13 @@ pub fn plan_replace_section(
         ));
     }
 
-    let before_clean = before_body.trim_end_matches('\n').to_string();
+    // The delete range also removes tables, which the plain-text map omits: diff the section
+    // Markdown minus its kept heading line so the preview shows everything that goes away.
+    let before_clean = parsed.section_markdowns[section_idx]
+        .split_once('\n')
+        .map_or("", |(_, body)| body)
+        .trim_matches('\n')
+        .to_string();
     let after_clean = normalized.trim_end_matches('\n').to_string();
     let unified_diff = compute_unified_diff(&before_clean, &after_clean);
 

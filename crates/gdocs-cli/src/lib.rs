@@ -88,6 +88,7 @@ impl Cli {
     pub fn try_parse_from(
         args: impl IntoIterator<Item = impl Into<OsString> + Clone>,
     ) -> Result<Self, clap::Error> {
+        let args = normalize_bullet_args(args.into_iter().map(Into::into).collect());
         let cli = <Self as Parser>::try_parse_from(args)?;
         if cli.target.is_some() && cli.command.is_some() {
             return Err(Self::command().error(
@@ -97,6 +98,54 @@ impl Cli {
         }
         Ok(cli)
     }
+}
+
+/// Free-text options whose value may be Markdown or plain text starting with `- `.
+const TEXT_VALUE_FLAGS: &[&str] = &["--markdown", "--find", "--replace", "--quote"];
+
+/// `"- item"` or `"-\n- item"`: a dash followed by whitespace, which no flag can be.
+fn is_bullet_text(arg: &OsStr) -> bool {
+    arg.to_str()
+        .and_then(|s| s.strip_prefix('-'))
+        .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+}
+
+/// Lets Markdown bullet text reach clap as a value: `--markdown "- item"` becomes
+/// `--markdown=- item`, and a bullet positional (`comments add DOC "- nit"`) moves after `--`.
+/// Only bullet-shaped tokens are touched, so `--markdown --dry-run` still fails in clap instead
+/// of swallowing `--dry-run` and writing for real (as blanket `allow_hyphen_values` would).
+fn normalize_bullet_args(args: Vec<OsString>) -> Vec<OsString> {
+    if !args.iter().any(|arg| is_bullet_text(arg)) {
+        return args;
+    }
+    let mut out = Vec::with_capacity(args.len() + 1);
+    let mut bullets = Vec::new();
+    let mut i = 0;
+    while i < args.len() && args[i] != "--" {
+        let arg = &args[i];
+        let next_is_bullet = args.get(i + 1).is_some_and(|next| is_bullet_text(next));
+        if next_is_bullet && TEXT_VALUE_FLAGS.iter().any(|flag| arg == flag) {
+            let mut joined = arg.clone();
+            joined.push("=");
+            joined.push(&args[i + 1]);
+            out.push(joined);
+            i += 2;
+            continue;
+        }
+        if is_bullet_text(arg) {
+            bullets.push(arg.clone());
+        } else {
+            out.push(arg.clone());
+        }
+        i += 1;
+    }
+    if !bullets.is_empty() {
+        out.push(OsString::from("--"));
+        out.append(&mut bullets);
+        i += 1; // an explicit `--` is already emitted; its positionals follow the bullets
+    }
+    out.extend(args.into_iter().skip(i));
+    out
 }
 
 #[derive(Debug, Subcommand)]
@@ -500,6 +549,90 @@ mod tests {
         assert!(get_pager.print);
         assert!(get_pager.pager);
         assert!(matches!(get_pager.command, Some(Command::Get(_))));
+    }
+
+    #[test]
+    fn accepts_bullet_text_values_without_swallowing_flags() {
+        let append = Cli::try_parse_from([
+            "gdocs",
+            "--demo",
+            "append",
+            "DOC",
+            "--markdown",
+            "- next step",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(matches!(
+            append.command,
+            Some(Command::Append(AppendArgs { markdown: Some(ref md), dry_run: true, .. }))
+                if md == "- next step"
+        ));
+
+        let edit = Cli::try_parse_from([
+            "gdocs",
+            "edit",
+            "DOC",
+            "--find",
+            "- old",
+            "--replace",
+            "-\n- new",
+            "--dry-run",
+        ])
+        .unwrap();
+        assert!(matches!(
+            edit.command,
+            Some(Command::Edit(EditArgs { find: Some(ref f), replace: Some(ref r), dry_run: true, .. }))
+                if f == "- old" && r == "-\n- new"
+        ));
+
+        // A missing body must not swallow --dry-run (that would turn a preview into a live write).
+        let missing = Cli::try_parse_from([
+            "gdocs",
+            "--demo",
+            "edit",
+            "DOC",
+            "--replace-all",
+            "--markdown",
+            "--dry-run",
+        ]);
+        assert!(missing.is_err());
+
+        let cmt = Cli::try_parse_from([
+            "gdocs",
+            "--demo",
+            "comments",
+            "add",
+            "DOC",
+            "- nit: typo",
+            "--quote",
+            "- item",
+            "-j",
+        ])
+        .unwrap();
+        assert!(cmt.json);
+        assert!(matches!(
+            cmt.command,
+            Some(Command::Comments {
+                command: CommentsCommand::Add { ref doc, body: Some(ref body), quote: Some(ref quote), .. }
+            }) if doc == "DOC" && body == "- nit: typo" && quote == "- item"
+        ));
+
+        let body_file =
+            Cli::try_parse_from(["gdocs", "comments", "add", "DOC", "--body-file", "f.md"])
+                .unwrap();
+        assert!(matches!(
+            body_file.command,
+            Some(Command::Comments {
+                command: CommentsCommand::Add {
+                    body: None,
+                    body_file: Some(_),
+                    ..
+                }
+            })
+        ));
+        let help = Cli::try_parse_from(["gdocs", "comments", "add", "DOC", "- nit", "--help"]);
+        assert_eq!(help.unwrap_err().kind(), ErrorKind::DisplayHelp);
     }
 
     #[test]

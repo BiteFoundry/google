@@ -317,7 +317,7 @@ fn build_summaries() -> Vec<DocSummary> {
     vec![
         DocSummary {
             doc_id: DOC_SPEC_ID.into(),
-            title: "gdocs v0.4.1 Architecture Spec".into(),
+            title: "gdocs v0.4.2 Architecture Spec".into(),
             mime_type: GOOGLE_DOC_MIME.into(),
             modified_time: Some("2026-12-10T09:15:00Z".into()),
             parent_id: Some("folder-eng".into()),
@@ -362,7 +362,7 @@ fn build_spec_doc() -> DocDetail {
     let markdown = "\
 # Overview & Architecture
 
-**BiteFoundry gdocs v0.4.1** delivers a *Modern TUI v2 borderless editorial reader*, zero-login public Docs & Drive URL reading, UTF-16 safe edits, a local HTTP API on **127.0.0.1:8794**, and **11 MCP tools**. See [Google Docs API](https://developers.google.com/docs/api) and [BiteFoundry/google](https://github.com/BiteFoundry/google).
+**BiteFoundry gdocs v0.4.2** delivers a *Modern TUI v2 borderless editorial reader*, zero-login public Docs & Drive URL reading, UTF-16 safe edits, a local HTTP API on **127.0.0.1:8794**, and **11 MCP tools**. See [Google Docs API](https://developers.google.com/docs/api) and [BiteFoundry/google](https://github.com/BiteFoundry/google).
 
 ## Core Workspace Crates
 
@@ -383,14 +383,14 @@ fn build_spec_doc() -> DocDetail {
 - [x] Zero-login public Docs & Drive URL reading
 - [x] 11 typed MCP tools (stdio + Streamable HTTP /mcp)
 - [x] Modern TUI v2 tonal borderless chrome & 16 live themes
-- [ ] Ship companion gsheets v0.1 spreadsheet engine
+- [x] Shared zero-login Docs & Drive URL parser across CLI and MCP
 ";
     DocDetail {
         doc_id: DOC_SPEC_ID.into(),
         tab_id: "t.0".into(),
         tab_title: "Architecture".into(),
-        title: "gdocs v0.4.1 Architecture Spec".into(),
-        revision_id: "rev-spec-v041".into(),
+        title: "gdocs v0.4.2 Architecture Spec".into(),
+        revision_id: "rev-spec-v042".into(),
         tabs: vec![
             DocTabSummary {
                 tab_id: "t.0".into(),
@@ -445,7 +445,7 @@ fn build_spec_comments() -> Vec<DocComment> {
             replies: vec![DocReply {
                 id: "rep-101-1".into(),
                 author: "Elena Park".into(),
-                content: "Merged for v0.4.1 with optimistic revisionId checks enabled.".into(),
+                content: "Merged for v0.4.2 with optimistic revisionId checks enabled.".into(),
                 created_time: Some("2026-12-09T12:05:00Z".into()),
             }],
         },
@@ -474,13 +474,13 @@ fn build_roadmap_doc() -> DocDetail {
     let markdown = "\
 # Q4 Platform Roadmap
 
-Quarterly milestones across **gdocs v0.4.1**, zero-login public URL reading, and the shared BiteFoundry Google Workspace engine. Track progress on [Workspace Tracker](https://github.com/BiteFoundry/google/issues).
+Quarterly milestones across **gdocs v0.4.2**, zero-login public URL reading, and the shared BiteFoundry Google Workspace engine. Track progress on [Workspace Tracker](https://github.com/BiteFoundry/google/issues).
 
 ## Release Milestones
 
 | Target | Deliverable | Owner |
 | --- | --- | --- |
-| Q4 W1 | gdocs v0.4.1 — 11 MCP tools + :8794 | Elena Park |
+| Q4 W1 | gdocs v0.4.2 — 11 MCP tools + :8794 | Elena Park |
 | Q4 W2 | Zero-login public Docs & Drive URLs | Alex Rivera |
 | Q4 W3 | Modern TUI v2 borderless chrome | Marcus Chen |
 
@@ -493,7 +493,7 @@ Quarterly milestones across **gdocs v0.4.1**, zero-login public URL reading, and
 
 - [x] Zero clippy warnings under `-D warnings`
 - [x] Full UTF-16 contract suite passing on CI
-- [ ] Publish `@bitefoundry/gdocs` v0.4.1 npm binaries
+- [x] Publish `@bitefoundry/gdocs` v0.4.2 npm binaries
 ";
     DocDetail {
         doc_id: DOC_ROADMAP_ID.into(),

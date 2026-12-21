@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.BiteFoundry/gdocs",
   "title": "Google Docs (TUI, CLI & MCP)",
-  "description": "Google Docs & public Drive text/Markdown reader, UTF-16 safe editor, stdio MCP server, CLI, and editorial TUI in Rust with SQLite FTS5 cache.",
+  "description": "Read public Drive text and Markdown, edit Google Docs, and run a Rust MCP server, CLI and TUI.",
   "version": "0.4.2",
   "websiteUrl": "https://bitefoundry.dev/#app-gdocs",
   "repository": {

@@ -13,6 +13,12 @@
 
 </div>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://bitefoundry.dev/assets/demos/gdocs-dark.avif?v=20261221-4" type="image/avif">
+  <source media="(prefers-color-scheme: light)" srcset="https://bitefoundry.dev/assets/demos/gdocs-light.avif?v=20261221-4" type="image/avif">
+  <img alt="Google Docs TUI Demo" src="https://bitefoundry.dev/assets/demos/gdocs.gif?v=20261221-4">
+</picture>
+
 ---
 
 ## Highlights

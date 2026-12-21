@@ -8,6 +8,7 @@
 [![platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-24292F?style=flat-square)](https://github.com/BiteFoundry/google/releases/latest)
 [![Rust & Ratatui](https://img.shields.io/badge/built%20with-Rust%20%2B%20Ratatui-DEA584?style=flat-square&logo=rust)](https://github.com/BiteFoundry/google/blob/master/Cargo.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-00875A?style=flat-square)](https://github.com/BiteFoundry/google/blob/master/LICENSE)
+[![BiteFoundry/google MCP server](https://glama.ai/mcp/servers/BiteFoundry/google/badges/score.svg)](https://glama.ai/mcp/servers/BiteFoundry/google)
 
 [BiteFoundry](https://bitefoundry.dev) · [Engineering Design](https://github.com/BiteFoundry/google/blob/master/docs/design.md) · [MCP Reference](https://github.com/BiteFoundry/google/blob/master/docs/MCP.md) · [Latest Release](https://github.com/BiteFoundry/google/releases/latest)
 

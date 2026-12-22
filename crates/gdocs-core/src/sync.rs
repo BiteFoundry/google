@@ -4,6 +4,9 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
+#[cfg(test)]
+mod tests;
+
 use google_core::http::build_reqwest_client;
 use google_core::{parse_google_resource, GoogleError, GoogleResourceKind, GoogleStorage, Result};
 use serde_json::Value;
@@ -346,6 +349,10 @@ impl GdocsService {
         self.ensure_not_public("create_doc")?;
         self.ensure_writable("create_doc")?;
         let plan = plan_create_doc(title, parent_id, markdown)?;
+        self.create_from_plan(plan).await
+    }
+
+    async fn create_from_plan(&self, plan: crate::CreateDocPlan) -> Result<CreateDocResult> {
         let api = self.require_live_api("create_doc")?;
 
         let created = api.create_raw_document(&plan.title).await?;
@@ -358,6 +365,21 @@ impl GdocsService {
                 message: "Google Docs create response missing documentId".to_string(),
             })?
             .to_string();
+        let web_view_link = doc_web_view_link(&doc_id, None);
+        let failed = |stage: &str, err: GoogleError| {
+            let hint =
+                if stage == "move_file_to_parent" && matches!(err.status_code(), Some(403 | 404)) {
+                    ". Check the folder ID and permissions. If needed, run gdocs login --full-drive"
+                } else {
+                    ""
+                };
+            GoogleError::Context {
+                source: Box::new(err),
+                context: format!(
+                    "created doc_id={doc_id}, web_view_link={web_view_link}, {stage} failed{hint}"
+                ),
+            }
+        };
         let mut revision_id = created
             .get("revisionId")
             .and_then(Value::as_str)
@@ -366,9 +388,12 @@ impl GdocsService {
 
         let mut applied_markdown = false;
         if let Some(md) = plan.markdown.as_deref() {
-            let parsed = parse_raw_tab(&created, None)?;
-            let append_plan = plan_append_markdown(&parsed, md, None)?;
-            let edit_res = apply_edit_plan(api, &append_plan).await?;
+            let parsed = parse_raw_tab(&created, None).map_err(|e| failed("parse", e))?;
+            let append_plan = plan_append_markdown(&parsed, md, None)
+                .map_err(|e| failed("plan_append_markdown", e))?;
+            let edit_res = apply_edit_plan(api, &append_plan)
+                .await
+                .map_err(|e| failed("apply_edit_plan", e))?;
             if let Some(new_rev) = edit_res.new_revision_id {
                 revision_id = new_rev;
             }
@@ -376,10 +401,11 @@ impl GdocsService {
         }
 
         if let Some(parent) = plan.parent_id.as_deref() {
-            let _ = api.move_file_to_parent(&doc_id, parent).await?;
+            api.move_file_to_parent(&doc_id, parent)
+                .await
+                .map_err(|e| failed("move_file_to_parent", e))?;
         }
 
-        let web_view_link = doc_web_view_link(&doc_id, None);
         self.cache_doc_summaries(&[DocSummary {
             doc_id: doc_id.clone(),
             title: plan.title.clone(),
@@ -389,7 +415,8 @@ impl GdocsService {
             web_view_link: web_view_link.clone(),
             owners: Vec::new(),
             starred: false,
-        }])?;
+        }])
+        .map_err(|e| failed("storage.upsert", e))?;
 
         Ok(CreateDocResult {
             doc_id,

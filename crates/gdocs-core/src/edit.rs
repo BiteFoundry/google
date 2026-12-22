@@ -400,6 +400,11 @@ pub fn compute_unified_diff(before: &str, after: &str) -> String {
     // Standard LCS DP over lines (bounded to reasonable excerpt sizes).
     let m = a.len();
     let n = b.len();
+    if (m + 1).saturating_mul(n + 1) > 250_000 {
+        return format!(
+            "@@ large document diff omitted (before: {m} lines, after: {n} lines) @@\n"
+        );
+    }
     let mut dp = vec![vec![0usize; n + 1]; m + 1];
     for i in (0..m).rev() {
         for j in (0..n).rev() {

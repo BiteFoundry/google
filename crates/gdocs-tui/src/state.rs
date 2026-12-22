@@ -94,6 +94,7 @@ pub struct PendingDocEdit {
     pub tab_id: Option<String>,
     pub doc_title: String,
     pub prev_revision_id: String,
+    pub original_markdown: String,
     pub updated_markdown: String,
     pub added_lines: usize,
     pub removed_lines: usize,
@@ -110,43 +111,48 @@ pub struct PendingConfirm {
 /// for pushing an external `$EDITOR` Markdown edit to Google Docs.
 #[must_use]
 pub fn build_edit_confirm(doc: &DocDetail, updated_markdown: String) -> PendingConfirm {
-    let diff = compute_unified_diff(&doc.markdown, &updated_markdown);
-    let mut added_lines = 0usize;
-    let mut removed_lines = 0usize;
-    for line in diff.lines() {
-        if line.starts_with('+') && !line.starts_with("+++") {
-            added_lines += 1;
-        } else if line.starts_with('-') && !line.starts_with("---") {
-            removed_lines += 1;
-        }
+    PendingDocEdit {
+        doc_id: doc.doc_id.clone(),
+        tab_id: (!doc.tab_id.trim().is_empty()).then(|| doc.tab_id.clone()),
+        doc_title: doc.title.clone(),
+        prev_revision_id: doc.revision_id.clone(),
+        original_markdown: doc.markdown.clone(),
+        updated_markdown,
+        added_lines: 0,
+        removed_lines: 0,
     }
+    .into_confirm()
+}
 
-    let rev_display = if doc.revision_id.trim().is_empty() {
-        "(latest)"
-    } else {
-        doc.revision_id.as_str()
-    };
-    let spec = ConfirmSpec::destructive(
-        "Push Markdown Edit to Google Docs",
-        "Apply external editor changes to the remote Google Doc? This overwrites the current tab body.",
-    )
-    .with_blast_radius("Document", &doc.title)
-    .with_blast_radius("Doc ID", &doc.doc_id)
-    .with_blast_radius("Revision", rev_display)
-    .with_blast_radius("Diff", format!("+{added_lines} / -{removed_lines} lines"));
-
-    let tab_id = (!doc.tab_id.trim().is_empty()).then(|| doc.tab_id.clone());
-    PendingConfirm {
-        spec,
-        edit: PendingDocEdit {
-            doc_id: doc.doc_id.clone(),
-            tab_id,
-            doc_title: doc.title.clone(),
-            prev_revision_id: doc.revision_id.clone(),
-            updated_markdown,
-            added_lines,
-            removed_lines,
-        },
+impl PendingDocEdit {
+    pub(crate) fn into_confirm(mut self) -> PendingConfirm {
+        let diff = compute_unified_diff(&self.original_markdown, &self.updated_markdown);
+        let changes = diff.lines().skip(2);
+        self.added_lines = changes.clone().filter(|l| l.starts_with('+')).count();
+        self.removed_lines = changes.filter(|l| l.starts_with('-')).count();
+        let summary = if diff.starts_with("@@ large document diff omitted") {
+            format!(
+                "diff omitted ({} -> {} lines)",
+                self.original_markdown.lines().count(),
+                self.updated_markdown.lines().count()
+            )
+        } else {
+            format!("+{} / -{} lines", self.added_lines, self.removed_lines)
+        };
+        let rev_display = if self.prev_revision_id.trim().is_empty() {
+            "(latest)"
+        } else {
+            self.prev_revision_id.as_str()
+        };
+        let spec = ConfirmSpec::destructive(
+            "Push Markdown Edit to Google Docs",
+            "Apply external editor changes to the remote Google Doc? This overwrites the current tab body.",
+        )
+        .with_blast_radius("Document", &self.doc_title)
+        .with_blast_radius("Doc ID", &self.doc_id)
+        .with_blast_radius("Revision", rev_display)
+        .with_blast_radius("Diff", summary);
+        PendingConfirm { spec, edit: self }
     }
 }
 

@@ -11,8 +11,8 @@ fn gdocs_bin() -> Command {
 }
 
 #[test]
-fn readonly_profile_and_public_fallback_advertise_only_read_tools() {
-    for readonly_profile in [false, true] {
+fn readonly_profile_public_fallback_and_demo_advertise_only_read_tools() {
+    for (readonly_profile, demo) in [(false, false), (true, false), (false, true)] {
         let dir = tempfile::tempdir().unwrap();
         if readonly_profile {
             let mut config = google_core::GoogleConfig::default();
@@ -27,6 +27,7 @@ fn readonly_profile_and_public_fallback_advertise_only_read_tools() {
         }
         let mut child = gdocs_bin()
             .env("BITEFOUNDRY_GOOGLE_CONFIG_DIR", dir.path())
+            .args(demo.then_some("--demo"))
             .arg("mcp")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -38,6 +39,7 @@ fn readonly_profile_and_public_fallback_advertise_only_read_tools() {
         assert!(output.status.success());
         let response: Value = serde_json::from_slice(&output.stdout).unwrap();
         let tools = response["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 6);
         assert!(tools.iter().any(|tool| tool["name"] == "get_doc"));
         assert!(tools
             .iter()

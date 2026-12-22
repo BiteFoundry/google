@@ -24,13 +24,13 @@ pub(crate) struct RenderedParagraph {
     pub(crate) plain_heading: String,
     pub(crate) heading_level: Option<u8>,
     pub(crate) is_list_item: bool,
-    pub(crate) end_utf16: usize,
+    pub(crate) end_utf16: Option<usize>,
 }
 
 pub(crate) fn render_paragraph(
     paragraph: &Value,
     lists: Option<&Value>,
-    para_start_utf16: usize,
+    para_start_utf16: Option<usize>,
     links: &mut Vec<DocLink>,
     plain_map: &mut PlainTextUtf16Map,
 ) -> RenderedParagraph {
@@ -55,7 +55,7 @@ pub(crate) fn render_paragraph(
                 .get("startIndex")
                 .and_then(Value::as_u64)
                 .and_then(|v| usize::try_from(v).ok())
-                .unwrap_or(cursor);
+                .or(cursor);
             let run_end_hint = el
                 .get("endIndex")
                 .and_then(Value::as_u64)
@@ -66,11 +66,15 @@ pub(crate) fn render_paragraph(
                     .get("content")
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                let mut u16_pos = run_start;
-                for ch in raw_text.chars() {
-                    u16_pos = plain_map.push_char(ch, u16_pos);
+                if let Some(start) = run_start.filter(|&s| s > 0) {
+                    let end = raw_text
+                        .chars()
+                        .fold(start, |pos, ch| plain_map.push_char(ch, pos));
+                    cursor = run_end_hint.or(Some(end));
+                } else {
+                    plain_map.boundary(false);
+                    cursor = run_end_hint;
                 }
-                cursor = run_end_hint.unwrap_or(u16_pos);
 
                 let stripped = raw_text.trim_end_matches('\n');
                 plain_buf.push_str(stripped);
@@ -84,9 +88,9 @@ pub(crate) fn render_paragraph(
                     .and_then(Value::as_str)
                     .unwrap_or("unknown");
                 md_buf.push_str(&format!("![image](gdocs-inline://{obj_id})"));
-                cursor = run_end_hint.unwrap_or(run_start.saturating_add(1));
-            } else if let Some(end_idx) = run_end_hint {
-                cursor = end_idx;
+                cursor = run_end_hint.or_else(|| run_start.map(|s| s.saturating_add(1)));
+            } else {
+                cursor = run_end_hint;
             }
         }
     }
@@ -280,12 +284,17 @@ fn format_text_run(
     format!("{leading}{inner}{trailing}")
 }
 
-pub(crate) fn render_table(table: &Value, links: &mut Vec<DocLink>) -> String {
+pub(crate) fn render_table(
+    table: &Value,
+    links: &mut Vec<DocLink>,
+    plain_map: &mut PlainTextUtf16Map,
+) -> String {
     let Some(rows) = table.get("tableRows").and_then(Value::as_array) else {
         return String::new();
     };
     let mut rendered_rows: Vec<Vec<String>> = Vec::new();
     let mut max_cols = 0usize;
+    plain_map.boundary(false);
 
     for row in rows {
         let Some(cells) = row.get("tableCells").and_then(Value::as_array) else {
@@ -293,12 +302,16 @@ pub(crate) fn render_table(table: &Value, links: &mut Vec<DocLink>) -> String {
         };
         let mut cell_texts = Vec::with_capacity(cells.len());
         for cell in cells {
+            let cell_start = plain_map.plain_text.len();
             let mut parts = Vec::new();
             if let Some(content) = cell.get("content").and_then(Value::as_array) {
                 for el in content {
                     if let Some(para) = el.get("paragraph") {
-                        let mut dummy_map = PlainTextUtf16Map::default();
-                        let rendered = render_paragraph(para, None, 0, links, &mut dummy_map);
+                        let start = el
+                            .get("startIndex")
+                            .and_then(Value::as_u64)
+                            .and_then(|v| usize::try_from(v).ok());
+                        let rendered = render_paragraph(para, None, start, links, plain_map);
                         let cleaned = rendered.markdown.trim();
                         if !cleaned.is_empty() {
                             parts.push(cleaned.replace('|', "\\|"));
@@ -306,6 +319,7 @@ pub(crate) fn render_table(table: &Value, links: &mut Vec<DocLink>) -> String {
                     }
                 }
             }
+            plain_map.boundary(plain_map.plain_text.len() > cell_start);
             cell_texts.push(parts.join("<br>"));
         }
         max_cols = max_cols.max(cell_texts.len());

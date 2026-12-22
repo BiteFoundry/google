@@ -55,13 +55,25 @@ pub struct ExtractedTab<'a> {
 /// Maps every character in a document tab's plain text back to its exact Google Docs UTF-16 span.
 #[derive(Debug, Clone, Default)]
 pub struct PlainTextUtf16Map {
-    /// Concatenated plain text of top-level paragraphs in the tab body.
+    /// Concatenated plain text of body and table cell paragraphs.
     pub plain_text: String,
+    /// Byte offsets (editable end, next start) around cells and unmapped runs.
+    boundaries: Vec<(usize, usize)>,
     /// Per-character mapping `(byte_start, byte_end, utf16_start, utf16_end)` sorted by `byte_start`.
     spans: Vec<(usize, usize, usize, usize)>,
 }
 
 impl PlainTextUtf16Map {
+    fn boundary(&mut self, protect_newline: bool) {
+        let next = self.plain_text.len();
+        let end = next - usize::from(protect_newline && self.plain_text.ends_with('\n'));
+        if let Some(last) = self.boundaries.last_mut().filter(|b| b.1 == next) {
+            last.0 = last.0.min(end);
+            return;
+        }
+        self.boundaries.push((end, next));
+    }
+
     /// Records one character from a Google Docs text run at `utf16_start`.
     pub(crate) fn push_char(&mut self, ch: char, utf16_start: usize) -> usize {
         let byte_start = self.plain_text.len();
@@ -80,11 +92,16 @@ impl PlainTextUtf16Map {
             return Vec::new();
         }
         let mut matches = Vec::new();
-        for (byte_start, matched) in self.plain_text.match_indices(needle) {
-            let byte_end = byte_start + matched.len();
-            if let Some(range) = self.byte_range_to_utf16(byte_start, byte_end) {
-                matches.push(range);
+        let mut start = 0;
+        let len = self.plain_text.len();
+        for (end, next) in self.boundaries.iter().copied().chain([(len, len)]) {
+            for (offset, _) in self.plain_text[start..end].match_indices(needle) {
+                let pos = start + offset;
+                if let Some(range) = self.byte_range_to_utf16(pos, pos + needle.len()) {
+                    matches.push(range);
+                }
             }
+            start = next;
         }
         matches
     }
@@ -98,6 +115,16 @@ impl PlainTextUtf16Map {
         if byte_start >= byte_end {
             return None;
         }
+        let idx = self
+            .boundaries
+            .partition_point(|&(_, next)| next <= byte_start);
+        if self
+            .boundaries
+            .get(idx)
+            .is_some_and(|&(end, _)| byte_end > end)
+        {
+            return None;
+        }
         let start_idx = self
             .spans
             .binary_search_by_key(&byte_start, |entry| entry.0)
@@ -106,7 +133,10 @@ impl PlainTextUtf16Map {
 
         let mut cursor = start_idx;
         while cursor < self.spans.len() {
-            let (_, end_b, _, end_u16) = self.spans[cursor];
+            let (_, end_b, start_u16, end_u16) = self.spans[cursor];
+            if cursor > start_idx && start_u16 != self.spans[cursor - 1].3 {
+                return None;
+            }
             if end_b == byte_end {
                 return Some((utf16_start, end_u16));
             }
@@ -342,11 +372,14 @@ pub fn parse_raw_tab(raw_doc: &Value, tab_selector: Option<&str>) -> Result<Pars
                 let rendered = render_paragraph(
                     paragraph,
                     selected.lists,
-                    el_start,
+                    Some(el_start),
                     &mut links,
                     &mut plain_map,
                 );
-                let el_end = el_end_hint.unwrap_or(rendered.end_utf16).max(el_start);
+                let el_end = el_end_hint
+                    .or(rendered.end_utf16)
+                    .unwrap_or(el_start)
+                    .max(el_start);
                 body_end_utf16 = body_end_utf16.max(el_end);
                 cursor_utf16 = el_end;
 
@@ -370,8 +403,13 @@ pub fn parse_raw_tab(raw_doc: &Value, tab_selector: Option<&str>) -> Result<Pars
                     });
                 }
             } else if let Some(table) = element.get("table") {
-                let table_md = render_table(table, &mut links);
-                let el_end = el_end_hint.unwrap_or(el_start);
+                let table_md = render_table(table, &mut links, &mut plain_map);
+                let el_end = el_end_hint.unwrap_or_else(|| {
+                    plain_map
+                        .spans
+                        .last()
+                        .map_or(el_start, |s| s.3.max(el_start))
+                });
                 body_end_utf16 = body_end_utf16.max(el_end);
                 cursor_utf16 = el_end;
                 if !table_md.is_empty() {

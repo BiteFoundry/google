@@ -8,6 +8,13 @@ pub type Result<T> = std::result::Result<T, GoogleError>;
 /// Structured errors returned by `google-core` and downstream Google Workspace crates.
 #[derive(Debug, Error)]
 pub enum GoogleError {
+    /// Additional recovery details for a failed operation.
+    #[error("{source} ({context})")]
+    Context {
+        source: Box<GoogleError>,
+        context: String,
+    },
+
     /// No valid credentials are available for the selected account.
     #[error("authentication required for account '{account}': {hint}")]
     AuthRequired { account: String, hint: String },
@@ -76,6 +83,7 @@ impl GoogleError {
     /// Returns the canonical machine-readable BiteFoundry error code for this error.
     pub fn error_code(&self) -> &'static str {
         match self {
+            Self::Context { source, .. } => source.error_code(),
             Self::AuthRequired { .. } => "not_authenticated",
             Self::InsufficientScope { .. } => "permission_denied",
             Self::WrongResourceKind { .. } | Self::InvalidInput(_) => "invalid_argument",
@@ -109,6 +117,7 @@ impl GoogleError {
     /// Returns the associated HTTP status code if this error corresponds to one.
     pub fn status_code(&self) -> Option<u16> {
         match self {
+            Self::Context { source, .. } => source.status_code(),
             Self::AuthRequired { .. } => Some(401),
             Self::InsufficientScope { .. } => Some(403),
             Self::NotFound { .. } => Some(404),
@@ -124,6 +133,7 @@ impl GoogleError {
     /// Returns an actionable user hint when available.
     pub fn hint(&self) -> Option<&str> {
         match self {
+            Self::Context { source, .. } => source.hint(),
             Self::AuthRequired { hint, .. }
             | Self::InsufficientScope { hint, .. }
             | Self::WrongResourceKind { hint, .. } => Some(hint.as_str()),
@@ -134,6 +144,7 @@ impl GoogleError {
     /// Returns `true` when retrying the operation may succeed.
     pub fn is_retryable(&self) -> bool {
         match self {
+            Self::Context { source, .. } => source.is_retryable(),
             Self::RateLimited { .. } => true,
             Self::ApiError { status, .. } => matches!(*status, 429 | 500 | 502 | 503 | 504),
             Self::Http(err) => err.is_timeout() || err.is_connect(),

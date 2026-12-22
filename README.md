@@ -85,7 +85,8 @@ gdocs login --oauth-file auto --readonly
 # or enforce read-only at runtime across CLI, HTTP API, and MCP:
 gdocs --read-only list -j
 
-# Request full Drive access to comment on documents created outside gdocs
+# Request full Drive access for comments on external documents or create --parent
+# when the destination folder is outside the app's Drive access.
 gdocs login --full-drive --oauth-file auto
 
 # 3. gcloud Application Default Credentials (reuses existing gcloud ADC session)
@@ -174,6 +175,8 @@ gdocs comments add <DOC_URL_OR_ID> "LGTM — ready to ship" [--quote "<ANCHOR_TE
 gdocs comments add <DOC_URL_OR_ID> --body-file - < review.md   # `-` reads stdin
 
 # Create, append, and surgically edit documents (supports --dry-run & optimistic --prev-revision-id)
+# If create --parent fails to move the new document, check the folder ID and permissions.
+# Use the returned link to find the document. Broader access may require gdocs login --full-drive.
 gdocs create "Q4 Architecture RFC" [--parent <FOLDER_ID>] [--markdown "# Overview"] [--file draft.md]
 gdocs append <DOC_URL_OR_ID> --markdown "## Next Steps" [--tab <TAB>] [--dry-run]
 gdocs edit <DOC_URL_OR_ID> --section "Timeline" --file timeline.md [--dry-run]

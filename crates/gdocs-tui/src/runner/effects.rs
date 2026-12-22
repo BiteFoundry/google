@@ -92,19 +92,29 @@ fn flush_immediate_effects(state: &mut TuiState, config_dir: Option<&Path>, dirt
 }
 
 fn handle_external_edit(state: &mut TuiState, term: &mut TerminalContext<'_>) {
-    let Some(doc) = state.active_doc.clone() else {
-        return;
-    };
     if state.is_edit_read_only() {
         state.toast =
             Some("Read-only mode: sign in and disable --read-only to edit in $EDITOR".to_string());
         return;
     }
+    let Some(seed) = state
+        .pending_confirm
+        .as_ref()
+        .map(|c| &c.edit.updated_markdown)
+        .or_else(|| state.active_doc.as_ref().map(|doc| &doc.markdown))
+    else {
+        return;
+    };
     match run_with_suspended_tui(term.terminal, term.guard, Some(term.event_reader), || {
-        edit_text_in_external_editor(&doc.markdown, "md")
+        edit_text_in_external_editor(seed, "md")
     }) {
         Ok(Some(updated)) => {
-            state.pending_confirm = Some(build_edit_confirm(&doc, updated));
+            if let Some(mut confirm) = state.pending_confirm.take() {
+                confirm.edit.updated_markdown = updated;
+                state.pending_confirm = Some(confirm.edit.into_confirm());
+            } else if let Some(doc) = &state.active_doc {
+                state.pending_confirm = Some(build_edit_confirm(doc, updated));
+            }
             state.toast = None;
         }
         Ok(None) => {
@@ -122,6 +132,7 @@ async fn handle_push_edit(
     edit: PendingDocEdit,
 ) {
     let Some(svc) = service else {
+        state.pending_confirm = Some(edit.into_confirm());
         state.toast = Some("Cannot push edit: no live Google service connected".to_string());
         return;
     };
@@ -140,7 +151,8 @@ async fn handle_push_edit(
             state.toast = Some(format!("Pushed edit: {}", res.summary));
         }
         Err(err) => {
-            state.toast = Some(format!("Push failed: {err}"));
+            state.pending_confirm = Some(edit.into_confirm());
+            state.toast = Some(format!("Push failed (e to edit): {err}"));
         }
     }
 }
@@ -262,6 +274,55 @@ async fn handle_search_query(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    #[tokio::test]
+    async fn failed_push_restores_confirmation_and_waits_for_user() {
+        let mut state = TuiState::new_demo("editorial-light", None);
+        state.demo_mode = false;
+        state.read_only = false;
+        let confirm =
+            build_edit_confirm(state.active_doc.as_ref().unwrap(), "recovered draft".into());
+        state.pending_confirm = Some(confirm.clone());
+        crate::action::confirm_pending_edit(&mut state);
+        let edit = state.pending_push_edit.take().unwrap();
+        state.active_doc.as_mut().unwrap().revision_id = "other revision".into();
+        let service = GdocsService::new_demo(true).unwrap();
+        handle_push_edit(&mut state, Some(&service), edit).await;
+        assert_eq!(state.pending_confirm.as_ref(), Some(&confirm));
+        assert!(!super::super::has_pending_io(&state));
+        assert!(state.toast.as_deref().unwrap().contains("--read-only"));
+        crate::handle_key_event(
+            &mut state,
+            KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE),
+        );
+        assert!(state.pending_external_edit);
+        assert_eq!(state.pending_confirm, Some(confirm));
+        assert!(state.pending_push_edit.is_none());
+    }
+
+    #[test]
+    fn large_diff_shows_omission_and_both_line_counts() {
+        let mut state = TuiState::new_demo("editorial-light", None);
+        let doc = state.active_doc.as_mut().unwrap();
+        doc.markdown = "old\n".repeat(3000);
+        let updated = "new\n".repeat(3000);
+        assert_eq!(
+            gdocs_core::compute_unified_diff(&doc.markdown, &updated),
+            "@@ large document diff omitted (before: 3000 lines, after: 3000 lines) @@\n"
+        );
+        let confirm = build_edit_confirm(doc, updated);
+        assert_eq!(
+            (confirm.edit.added_lines, confirm.edit.removed_lines),
+            (0, 0)
+        );
+        state.pending_confirm = Some(confirm);
+        let frame = crate::render_frame_text(&mut state, 120, 30);
+        assert!(
+            frame.contains("diff omitted (3000 -> 3000 lines)"),
+            "{frame}"
+        );
+    }
 
     #[test]
     fn rejected_link_triggers_error_repaint() {

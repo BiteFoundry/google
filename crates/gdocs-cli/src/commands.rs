@@ -481,7 +481,7 @@ pub async fn run_serve(ctx: &GlobalContext, args: ServeArgs) -> Result<()> {
 }
 
 pub async fn run_mcp(ctx: &GlobalContext, args: McpArgs) -> Result<()> {
-    let read_only = args.read_only || service_or_public_readonly(ctx)?;
+    let read_only = args.read_only || ctx.demo || service_or_public_readonly(ctx)?;
     let cfg = McpServerConfig::new("gdocs", env!("CARGO_PKG_VERSION"))
         .with_instructions(SERVER_INSTRUCTIONS)
         .with_read_only(read_only)

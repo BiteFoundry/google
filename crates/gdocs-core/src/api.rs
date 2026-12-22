@@ -1,5 +1,7 @@
 //! Low-level Google Docs API v1 & Drive API v3 client wrapping [`google_core::GoogleHttpClient`].
 
+use std::collections::HashSet;
+
 use google_core::{GoogleEndpoints, GoogleError, GoogleHttpClient, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -15,7 +17,7 @@ const DRIVE_FILES_FIELDS: &str =
 const DRIVE_COMMENT_FIELDS: &str =
     "id,content,resolved,quotedFileContent,author(displayName,emailAddress),createdTime,replies(id,content,author(displayName,emailAddress),createdTime)";
 const DRIVE_COMMENTS_LIST_FIELDS: &str =
-    "comments(id,content,resolved,quotedFileContent,author(displayName,emailAddress),createdTime,replies(id,content,author(displayName,emailAddress),createdTime))";
+    "nextPageToken,comments(id,content,resolved,quotedFileContent,author(displayName,emailAddress),createdTime,replies(id,content,author(displayName,emailAddress),createdTime))";
 
 /// Typed client for Google Docs v1 and minimal Drive v3 endpoints.
 #[derive(Clone)]
@@ -173,14 +175,30 @@ impl GdocsApiClient {
             .append_pair("pageSize", "100")
             .append_pair("fields", DRIVE_COMMENTS_LIST_FIELDS);
 
-        let resp: DriveCommentsListResponse = self.http.get_json(url.as_str()).await?;
-        let comments = resp
-            .comments
-            .into_iter()
-            .map(Into::into)
-            .filter(|c: &DocComment| !unresolved_only || !c.resolved)
-            .collect();
-        Ok(comments)
+        let mut comments = Vec::new();
+        let mut seen_tokens = HashSet::new();
+        let mut page = url.clone();
+        loop {
+            let resp: DriveCommentsListResponse = self.http.get_json(page.as_str()).await?;
+            comments.extend(
+                resp.comments
+                    .into_iter()
+                    .filter(|c| !unresolved_only || !c.resolved)
+                    .map(DocComment::from),
+            );
+            let Some(token) = resp.next_page_token else {
+                return Ok(comments);
+            };
+            page = url.clone();
+            page.query_pairs_mut().append_pair("pageToken", &token);
+            if !seen_tokens.insert(token) {
+                return Err(GoogleError::ApiError {
+                    status: 502,
+                    code: Some("REPEATED_PAGE_TOKEN".into()),
+                    message: "Drive comments returned a repeated nextPageToken".into(),
+                });
+            }
+        }
     }
 
     /// Adds a comment to a Google Doc (`POST /drive/v3/files/{doc_id}/comments`).
@@ -298,6 +316,8 @@ impl From<DriveFileWire> for DocSummary {
 
 #[derive(Debug, Deserialize)]
 struct DriveCommentsListResponse {
+    #[serde(default, rename = "nextPageToken")]
+    next_page_token: Option<String>,
     #[serde(default)]
     comments: Vec<DriveCommentWire>,
 }

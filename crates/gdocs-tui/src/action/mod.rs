@@ -300,6 +300,10 @@ pub(crate) fn cancel_pending_edit(state: &mut TuiState) -> ActionOutcome {
 }
 
 fn handle_confirm_key(state: &mut TuiState, raw_key: KeyEvent) -> ActionOutcome {
+    if normalize_ime_key(raw_key).code == KeyCode::Char('e') && raw_key.modifiers.is_empty() {
+        state.pending_external_edit = true;
+        return dirty();
+    }
     let outcome = match state.pending_confirm.as_ref() {
         Some(confirm) => confirm.spec.handle_key(raw_key),
         None => return ActionOutcome::default(),

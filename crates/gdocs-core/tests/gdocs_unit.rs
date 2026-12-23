@@ -416,3 +416,17 @@ async fn section_dry_run_diff_shows_deleted_table_rows() {
     // The heading itself is kept, so it must not show up as deleted.
     assert!(!diff.contains("Core Components"), "{diff}");
 }
+
+#[test]
+fn mcp_catalog_describes_every_tool_and_parameter() {
+    let tools = gdocs_core::mcp::build_tool_defs();
+    assert_eq!(tools.len(), 11);
+    for tool in &tools {
+        assert!(!tool.description.trim().is_empty(), "{}", tool.name);
+        let properties = tool.input_schema["properties"].as_object().unwrap();
+        for (name, schema) in properties {
+            let description = schema["description"].as_str().unwrap_or_default();
+            assert!(!description.trim().is_empty(), "{}.{name}", tool.name);
+        }
+    }
+}

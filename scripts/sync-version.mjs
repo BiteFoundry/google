@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Sync the workspace version from Cargo.toml to all npm/*/package.json manifests
 // (including optionalDependencies of root packages) and the MCP Registry server.json
-// (`version` and the OCI `packages[].identifier` tag).
+// (`version` and the OCI `packages[].identifier` tag), plus the Dockerfile `ARG GDOCS_VERSION`.
 //
 // Usage:
 //   node scripts/sync-version.mjs           # update files in place
@@ -135,6 +135,23 @@ function main() {
       );
       changed += 1;
     }
+  }
+
+  const dockerfile = path.join(ROOT, 'Dockerfile');
+  const dockerText = fs.readFileSync(dockerfile, 'utf8');
+  const arg = dockerText.match(/^ARG GDOCS_VERSION=.*$/m)?.[0];
+  if (!arg) {
+    throw new Error('Dockerfile has no "ARG GDOCS_VERSION=" line');
+  }
+  const nextArg = `ARG GDOCS_VERSION=${version}`;
+  if (arg !== nextArg) {
+    if (CHECK) {
+      console.error('[sync-version] out of date: Dockerfile');
+    } else {
+      fs.writeFileSync(dockerfile, dockerText.replace(arg, nextArg));
+      console.log(`[sync-version] Dockerfile: ${arg} -> ${nextArg}`);
+    }
+    changed += 1;
   }
 
   if (CHECK) {

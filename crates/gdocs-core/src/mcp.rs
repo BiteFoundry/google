@@ -37,7 +37,7 @@ pub fn build_tool_defs() -> Vec<McpToolDef> {
         // --- Read tools (6) ---
         McpToolDef::read_only(
             "get_doc",
-            "Read a Google Doc as Markdown with tabs, sections, and links (compact mode defaults to 8,000 chars).",
+            "Read a Google Doc as Markdown with tabs, heading sections, and links; works on public links without login. Compact mode defaults to 8,000 characters and reports omitted_chars, with compact_hint when shortened. Pass full:true to disable compact truncation, or max_chars for a custom budget (or tab/section to narrow scope). The MCP output budget may independently truncate the response. Use list_docs or search_docs to discover doc IDs, or list_doc_sections for a heading outline.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -54,7 +54,7 @@ pub fn build_tool_defs() -> Vec<McpToolDef> {
         ),
         McpToolDef::read_only(
             "list_doc_sections",
-            "List heading outline (H1-H6) with exact UTF-16 offsets for a Google Doc tab.",
+            "List the heading outline (H1-H6) with UTF-16 start/end offsets for a Google Doc tab (computed from Docs API content when authenticated, or from exported Markdown in zero-login public mode). Call before replace_doc_section to confirm exact heading titles, or use get_doc for full Markdown content.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -67,48 +67,48 @@ pub fn build_tool_defs() -> Vec<McpToolDef> {
         ),
         McpToolDef::read_only(
             "list_docs",
-            "List recent Google Docs from Drive with optional folder, sharedWithMe, or query filter.",
+            "List Google Docs (Docs MIME type only), up to limit (default 20, max 100). With Drive login, lists remote Docs ordered by modifiedTime desc when query is empty/blank (Drive omits orderBy when query is set) and supports folder_id, shared_with_me, and query filters; in zero-login public mode, lists locally cached docs only (folder_id and shared_with_me are ignored). Use search_docs for cached full-text search, then get_doc to read a doc.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
                     "folder_id": { "type": "string", "description": "Optional Drive folder ID" },
-                    "shared_with_me": { "type": "boolean", "default": false },
+                    "shared_with_me": { "type": "boolean", "default": false, "description": "Restrict live Drive listing to Google Docs shared with the signed-in account; ignored in zero-login public cache mode (default false)." },
                     "query": { "type": "string", "description": "Optional name/fullText filter" },
-                    "limit": { "type": "integer", "default": 20, "minimum": 1, "maximum": 100 }
+                    "limit": { "type": "integer", "default": 20, "minimum": 1, "maximum": 100, "description": "Maximum number of Google Docs to return (1-100, default 20)." }
                 }
             }),
         ),
         McpToolDef::read_only(
             "search_docs",
-            "Search cached Google Docs locally via FTS5 + Korean/CJK LIKE fallback, or remotely via Drive.",
+            "Search Google Docs by query and return document IDs, titles, snippets, and match sources (default 20, max 100). By default, searches local SQLite using FTS5 and LIKE fallback for short or CJK queries. With remote:true, searches Drive when signed in or cached public documents in zero-login mode; remote results use modification timestamps or empty snippets. Use list_docs to browse recent/folder docs, and get_doc to read a match.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["query"],
                 "properties": {
                     "query": { "type": "string", "description": "Search query (supports 1-2 char Korean/CJK)" },
-                    "remote": { "type": "boolean", "default": false, "description": "Search Drive remotely instead of local SQLite cache" },
-                    "limit": { "type": "integer", "default": 20, "minimum": 1, "maximum": 100 }
+                    "remote": { "type": "boolean", "default": false, "description": "Use Drive search when signed in, or search cached public documents in zero-login mode (default false)." },
+                    "limit": { "type": "integer", "default": 20, "minimum": 1, "maximum": 100, "description": "Maximum number of matching documents to return (1-100, default 20)." }
                 }
             }),
         ),
         McpToolDef::read_only(
             "list_doc_comments",
-            "List comment threads (quotes, authors, replies) on a Google Doc.",
+            "List comment threads (quoted text, authors, replies, and resolved state) on a Google Doc. Fetches all Drive API comment pages (100 per page) when authenticated, or returns an empty list in zero-login public mode; set unresolved_only:true for open threads only. Use get_doc for body content or list_doc_sections for headings.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["doc"],
                 "properties": {
                     "doc": { "type": "string", "description": "Google Docs URL or raw document ID" },
-                    "unresolved_only": { "type": "boolean", "default": false }
+                    "unresolved_only": { "type": "boolean", "default": false, "description": "When true, omit resolved threads and return only open comments (default false)." }
                 }
             }),
         ),
         McpToolDef::read_only(
             "gdocs_status",
-            "Return active account, scopes, readonly state, and local SQLite cache counts.",
+            "Return local configuration and SQLite cache status without network requests: active account, auth mode, granted scopes, read-only state, and cached document counts (does not probe remote token liveness). Call first as a local pre-flight check before document reads or edits.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -118,7 +118,7 @@ pub fn build_tool_defs() -> Vec<McpToolDef> {
         // --- Write tools (5) ---
         McpToolDef::write(
             "create_doc",
-            "Create a new Google Doc, optionally writing initial Markdown and placing it into a Drive folder.",
+            "Create a new Google Doc, optionally writing initial Markdown and moving it into parent_id. Returns doc_id, title, revision_id, web_view_link, optional parent_id, and applied_markdown; if post-create Markdown write or folder move fails, the error may still reference the newly created doc_id. Use append_doc_markdown or replace_doc_* to edit an existing document.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -132,7 +132,7 @@ pub fn build_tool_defs() -> Vec<McpToolDef> {
         ),
         McpToolDef::write(
             "append_doc_markdown",
-            "Safely append Markdown to the end of a Google Doc tab with UTF-16 indexing, optimistic revision lock, and optional dry_run diff.",
+            "Append Markdown to the end of an existing Google Doc tab with UTF-16 safety. Returns applied, requests_count, summary, and prev_revision_id; successful edits may include new_revision_id. With dry_run:true, returns applied:false and a nested dry_run object containing unified_diff and batch_requests without applying changes. Pass prev_revision_id to require a specific revision, otherwise the fetched revision is used (stale revisions fail with a revision conflict). Use replace_doc_* to modify existing content.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -142,13 +142,13 @@ pub fn build_tool_defs() -> Vec<McpToolDef> {
                     "markdown": { "type": "string", "description": "Markdown content to append" },
                     "tab": { "type": "string", "description": "Optional tabId or tab title" },
                     "prev_revision_id": { "type": "string", "description": "Optional optimistic lock revisionId" },
-                    "dry_run": { "type": "boolean", "default": false, "description": "Preview unified diff and batchUpdate requests without mutating" }
+                    "dry_run": { "type": "boolean", "default": false, "description": "When true, return applied:false with a nested dry_run object (unified_diff and batch_requests) without mutating the document (default false)." }
                 }
             }),
         ),
         McpToolDef::write(
             "replace_doc_section",
-            "Replace the body of a uniquely matched heading section (match_count == 1) with UTF-16 safety, optimistic lock, and optional dry_run diff.",
+            "Replace the body of a single uniquely matched heading section (case-insensitive match_count == 1; deletes existing section content including tables) with UTF-16 safety. Returns applied, requests_count, summary, and prev_revision_id; successful edits may include new_revision_id. With dry_run:true, returns applied:false and a nested dry_run object containing unified_diff and batch_requests without applying changes. Pass prev_revision_id to require a specific revision, otherwise the fetched revision is used. Call list_doc_sections first to verify headings; use replace_doc_text for inline plain-text edits or replace_doc_markdown for the whole tab.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -159,13 +159,13 @@ pub fn build_tool_defs() -> Vec<McpToolDef> {
                     "markdown": { "type": "string", "description": "Replacement section body Markdown" },
                     "tab": { "type": "string", "description": "Optional tabId or tab title" },
                     "prev_revision_id": { "type": "string", "description": "Optional optimistic lock revisionId" },
-                    "dry_run": { "type": "boolean", "default": false }
+                    "dry_run": { "type": "boolean", "default": false, "description": "When true, return applied:false with a nested dry_run object (unified_diff and batch_requests) without mutating the document (default false)." }
                 }
             }),
         ),
         McpToolDef::write(
             "replace_doc_markdown",
-            "Replace the whole Markdown body of a Google Doc tab with UTF-16 safety, optimistic revision lock, and optional dry_run diff.",
+            "Replace the entire Markdown body of a Google Doc tab (deletes existing tab content including tables) with UTF-16 safety. Returns applied, requests_count, summary, and prev_revision_id; successful edits may include new_revision_id. With dry_run:true, returns applied:false and a nested dry_run object containing unified_diff and batch_requests without applying changes. Pass prev_revision_id to require a specific revision, otherwise the fetched revision is used. Prefer append_doc_markdown, replace_doc_section, or replace_doc_text for targeted edits.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -175,13 +175,13 @@ pub fn build_tool_defs() -> Vec<McpToolDef> {
                     "markdown": { "type": "string", "description": "Markdown that becomes the entire tab body" },
                     "tab": { "type": "string", "description": "Optional tabId or tab title" },
                     "prev_revision_id": { "type": "string", "description": "Optional optimistic lock revisionId" },
-                    "dry_run": { "type": "boolean", "default": false }
+                    "dry_run": { "type": "boolean", "default": false, "description": "When true, return applied:false with a nested dry_run object (unified_diff and batch_requests) without mutating the document (default false)." }
                 }
             }),
         ),
         McpToolDef::write(
             "replace_doc_text",
-            "Replace a single exact plain-text occurrence (match_count == 1 strictly enforced) with UTF-16 safety and optional dry_run diff.",
+            "Replace one exact plain-text occurrence (strictly requires match_count == 1) in a Google Doc tab with UTF-16 safety. Returns applied, requests_count, summary, and prev_revision_id; successful edits may include new_revision_id. With dry_run:true, returns applied:false and a nested dry_run object containing unified_diff and batch_requests without applying changes. Pass prev_revision_id to require a specific revision, otherwise the fetched revision is used. Use replace_doc_section for heading-scoped Markdown rewrites or append_doc_markdown to add text at the end.",
             json!({
                 "type": "object",
                 "additionalProperties": false,
@@ -192,7 +192,7 @@ pub fn build_tool_defs() -> Vec<McpToolDef> {
                     "replace": { "type": "string", "description": "Replacement plain text" },
                     "tab": { "type": "string", "description": "Optional tabId or tab title" },
                     "prev_revision_id": { "type": "string", "description": "Optional optimistic lock revisionId" },
-                    "dry_run": { "type": "boolean", "default": false }
+                    "dry_run": { "type": "boolean", "default": false, "description": "When true, return applied:false with a nested dry_run object (unified_diff and batch_requests) without mutating the document (default false)." }
                 }
             }),
         ),

@@ -18,7 +18,7 @@
       },
       "environmentVariables": [
         {
-          "name": "GOOGLE_CONFIG_DIR",
+          "name": "BITEFOUNDRY_GOOGLE_CONFIG_DIR",
           "description": "Optional path to the gdocs configuration & credential directory (omit for zero-login public link reading).",
           "isRequired": false,
           "isSecret": false

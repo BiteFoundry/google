@@ -14,7 +14,7 @@
 #     ghcr.io/bitefoundry/gdocs:<version>
 FROM debian:bookworm-slim
 
-ARG GDOCS_VERSION=0.4.3
+ARG GDOCS_VERSION=0.4.4
 ARG TARGETARCH
 
 LABEL org.opencontainers.image.title="gdocs" \

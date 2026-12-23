@@ -3,7 +3,7 @@
   "name": "io.github.BiteFoundry/gdocs",
   "title": "Google Docs (TUI, CLI & MCP)",
   "description": "Read public Drive text and Markdown, edit Google Docs, and run a Rust MCP server, CLI and TUI.",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "websiteUrl": "https://bitefoundry.dev/#app-gdocs",
   "repository": {
     "url": "https://github.com/BiteFoundry/google",
@@ -12,7 +12,7 @@
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/bitefoundry/gdocs:0.4.3",
+      "identifier": "ghcr.io/bitefoundry/gdocs:0.4.4",
       "transport": {
         "type": "stdio"
       },
